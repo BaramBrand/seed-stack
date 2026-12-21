@@ -5,11 +5,11 @@ compatibility_date = "2025-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "blackboard_db"
-database_id = "REPLACE_WITH_YOUR_D1_ID"
+database_id = "077c254e-3e20-4a35-beda-944873aa93e5"
 
 [[kv_namespaces]]
 binding = "QUOTA_KV"
-id = "REPLACE_WITH_YOUR_KV_ID"
+id = "6322e8dfdb354500ab7a4bd3139a07c0"
 
 [triggers]
 crons = ["*/5 * * * *", "0 3 * * *"]
