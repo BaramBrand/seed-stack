@@ -27,3 +27,5 @@ INSERT OR IGNORE INTO quota_ledger (provider, daily_limit) VALUES
     ('GEMINI', 1500),
     ('GH_ACTIONS', 2000),
     ('GITLAB_CI', 400);
+
+CREATE TABLE IF NOT EXISTS workspace_fleet (cat_id INTEGER PRIMARY KEY, name TEXT NOT NULL, pair_id INTEGER NOT NULL, status TEXT DEFAULT 'ACTIVE', last_ping INTEGER DEFAULT (unixepoch()));

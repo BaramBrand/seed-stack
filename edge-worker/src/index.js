@@ -31,10 +31,10 @@ export default {
         `UPDATE blackboard 
          SET status = 'LOCKED', worker_node = ?, updated_at = unixepoch()
          WHERE id = (
-           SELECT id FROM blackboard WHERE status = 'PENDING' AND category_tag = ?
+           SELECT id FROM blackboard WHERE status = 'PENDING' AND (? = 'ALL' OR category_tag = ?)
            ORDER BY priority DESC, created_at ASC LIMIT 1
          ) RETURNING *`
-      ).bind(node, role).first();
+      ).bind(node, role, role).first();
 
       return Response.json({ task: task || null });
     }
@@ -85,6 +85,20 @@ export default {
       return Response.json({ status: "PROMOTED", score: manifest.eval_score });
     }
 
+        if (request.method === "POST" && url.pathname === "/seed-fleet") {
+      const pairs = [[1,28],[2,15],[3,22],[4,24],[5,21],[6,10],[7,14],[8,35],[9,19],[11,12],[13,20],[16,27],[17,31],[18,26],[23,34],[25,29],[30,36],[32,33]];
+      for (let p = 0; p < pairs.length; p++) {
+        const [a, b] = pairs[p];
+        await env.DB.prepare("INSERT OR REPLACE INTO workspace_fleet (cat_id, name, pair_id, status, last_ping) VALUES (?, ?, ?, 'ACTIVE', unixepoch())").bind(a, "CAT_" + a, p + 1).run();
+        await env.DB.prepare("INSERT OR REPLACE INTO workspace_fleet (cat_id, name, pair_id, status, last_ping) VALUES (?, ?, ?, 'ACTIVE', unixepoch())").bind(b, "CAT_" + b, p + 1).run();
+      }
+      return Response.json({ seeded: 36, pairs: 18 });
+    }
+    if (request.method === "GET" && url.pathname === "/fleet-status") {
+      const { results } = await env.DB.prepare("SELECT * FROM workspace_fleet ORDER BY cat_id ASC").all();
+      const active = results.filter(r => r.status === "ACTIVE").length;
+      return Response.json({ total_categories: results.length, active_categories: active, active_pairs: Math.floor(active / 2), healthy: active === 36, workspaces: results });
+    }
     return new Response("Seed Edge Brain Active", { status: 200 });
   },
 
