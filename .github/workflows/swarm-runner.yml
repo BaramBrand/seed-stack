@@ -1,13 +1,13 @@
 name: Swarm Hub Blackboard Worker
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       seed_mode:
-        description: 'Seed initial tasks before draining'
+        description: "Seed initial tasks before draining"
         required: false
-        default: 'false'
+        default: "false"
   repository_dispatch:
     types: [blackboard_trigger]
 
@@ -22,29 +22,4 @@ jobs:
           MASTER_TOKEN: ${{ secrets.MASTER_TOKEN }}
           SEED_MODE: ${{ github.event.inputs.seed_mode }}
         run: |
-          python3 - << 'PY'
-          import os, requests
-          edge = os.environ["EDGE_URL"]
-          headers = {"Authorization": f"Bearer {os.environ['MASTER_TOKEN']}", "Content-Type": "application/json"}
-
-          if os.environ.get("SEED_MODE") == "true":
-              seeds = [
-                  {"category": "GENERAL", "priority": 10, "payload": "Initialize Seed Stack cognitive baseline and verify quota routing."},
-                  {"category": "GENERAL", "priority": 8, "payload": "Summarize the 4 Macro-Architectures into a 3-bullet operational checklist."},
-                  {"category": "SLEEP_CONSOLIDATE", "priority": 5, "payload": {"action": "seed_initial_memory", "version": "1.0"}}
-              ]
-              for t in seeds:
-                  r = requests.post(f"{edge}/dispatch", headers=headers, json=t, timeout=15)
-                  print("Seeded:", r.status_code, r.text)
-
-          for _ in range(10):
-              task = requests.get(f"{edge}/claim?role=GENERAL&node=GH_SWARM", headers=headers, timeout=10).json().get("task")
-              if not task:
-                  break
-              inf = requests.post(f"{edge}/infer", headers=headers, json={"prompt": task["payload"]}, timeout=30).json()
-              requests.post(f"{edge}/complete", headers=headers, json={"taskId": task["id"], "result": inf}, timeout=10)
-              print("Completed task:", task["id"], "->", inf)
-
-          logs = requests.get(f"{edge}/export-logs?limit=10", headers=headers, timeout=15).json()
-          print("Current Blackboard State:", logs)
-          PY
+          python3 -c 'import os, requests; edge = os.environ["EDGE_URL"]; h = {"Authorization": f"Bearer {os.environ[\"MASTER_TOKEN\"]}", "Content-Type": "application/json"}; [print("Seeded:", requests.post(f"{edge}/dispatch", headers=h, json=t, timeout=15).status_code) for t in ([{"category": "GENERAL", "priority": 10, "payload": "Initialize Seed Stack cognitive baseline."}, {"category": "GENERAL", "priority": 8, "payload": "List the 4 Macro-Architectures in 3 short bullets."}, {"category": "SLEEP_CONSOLIDATE", "priority": 5, "payload": {"action": "seed_initial_memory"}}] if os.environ.get("SEED_MODE") == "true" else [])]; [print("Completed:", t["id"]) for _ in range(10) if (t := requests.get(f"{edge}/claim?role=GENERAL&node=GH_SWARM", headers=h, timeout=10).json().get("task")) and requests.post(f"{edge}/complete", headers=h, json={"taskId": t["id"], "result": requests.post(f"{edge}/infer", headers=h, json={"prompt": t["payload"]}, timeout=30).json()}, timeout=10)]; print("Blackboard:", requests.get(f"{edge}/export-logs?limit=10", headers=h, timeout=15).json())'
