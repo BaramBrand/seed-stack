@@ -1,0 +1,30 @@
+name: Swarm Hub Blackboard Worker
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [blackboard_trigger]
+
+jobs:
+  process-blackboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Drain Pending Blackboard Tasks
+        env:
+          EDGE_URL: ${{ secrets.EDGE_WORKER_URL }}
+          MASTER_TOKEN: ${{ secrets.MASTER_TOKEN }}
+        run: |
+          python3 - << 'PY'
+          import os, requests
+          edge = os.environ["EDGE_URL"]
+          headers = {"Authorization": f"Bearer {os.environ['MASTER_TOKEN']}", "Content-Type": "application/json"}
+          for _ in range(10):
+              task = requests.get(f"{edge}/claim?role=GENERAL&node=GH_SWARM", headers=headers, timeout=10).json().get("task")
+              if not task:
+                  break
+              inf = requests.post(f"{edge}/infer", headers=headers, json={"prompt": task["payload"]}, timeout=30).json()
+              requests.post(f"{edge}/complete", headers=headers, json={"taskId": task["id"], "result": inf}, timeout=10)
+              print("Completed task:", task["id"])
+          PY
