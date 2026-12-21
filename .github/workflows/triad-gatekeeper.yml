@@ -35,10 +35,10 @@ jobs:
       - name: Prove Blackboard State Machine & SQL Invariants
         run: |
           python3 -c "
-          sql = open('edge-worker/schema.sql').read()
-          assert 'PRIMARY KEY' in sql, 'Missing primary key invariant'
-          assert 'PENDING' in sql and 'DONE' in sql, 'Missing terminal state invariant'
-          print('Formal schema invariants verified.')
+sql = open('edge-worker/schema.sql').read()
+assert 'PRIMARY KEY' in sql, 'Missing primary key invariant'
+assert 'PENDING' in sql and 'DONE' in sql, 'Missing terminal state invariant'
+print('Formal schema invariants verified.')
           "
 
   promote-to-main:
