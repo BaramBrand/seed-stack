@@ -1,0 +1,5 @@
+# Seed Stack (4 Macro-Architectures | $0 / No-Card)
+1. **Stigmergic Blackboard Mesh** (`edge-worker/` + `swarm-hub/`)
+2. **Autopoietic Self-Modifying Core** (`.github/workflows/triad-gatekeeper.yml`)
+3. **Federated Multi-Cloud Arbitrage Grid** (`edge-worker/src/index.js`)
+4. **Bi-Temporal Cognitive Loop** (`sleep-lab/sleep_trainer.py`)

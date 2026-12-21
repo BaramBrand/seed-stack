@@ -1,0 +1,26 @@
+name: System 2 Nightly Sleep Consolidation
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  consolidate-memory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dispatch Consolidation & Trigger Kaggle GPU Sleep Trainer
+        env:
+          EDGE_URL: ${{ secrets.EDGE_WORKER_URL }}
+          MASTER_TOKEN: ${{ secrets.MASTER_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          curl -s -X POST "$EDGE_URL/dispatch" \
+            -H "Authorization: Bearer $MASTER_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"category":"SLEEP_CONSOLIDATE","priority":10,"payload":{"action":"compact_and_prune"}}'
+          if [ -n "$KAGGLE_USERNAME" ] && [ -n "$KAGGLE_KEY" ]; then
+            pip install -q kaggle
+            kaggle kernels push -p sleep-lab/
+          fi

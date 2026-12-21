@@ -1,0 +1,10 @@
+{
+"id": "your-kaggle-username/seed-stack-sleep-trainer",
+"title": "seed-stack-sleep-trainer",
+"code_file": "sleep_trainer.py",
+"language": "python",
+"kernel_type": "script",
+"is_private": "true",
+"enable_gpu": "true",
+"enable_internet": "true"
+}
