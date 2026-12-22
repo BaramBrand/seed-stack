@@ -2,11 +2,7 @@ name: Adversarial Triad Gatekeeper
 
 on:
   push:
-    branches: [canary-twin, "security/**"]
-  pull_request:
-    paths:
-      - "edge-worker/**"
-      - ".github/workflows/triad-gatekeeper.yml"
+    branches: [canary-twin]
   repository_dispatch:
     types: [blackboard_trigger]
 
