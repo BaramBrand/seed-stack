@@ -3,6 +3,10 @@ name: Adversarial Triad Gatekeeper
 on:
   push:
     branches: [canary-twin]
+  pull_request:
+    paths:
+      - "edge-worker/**"
+      - ".github/workflows/triad-gatekeeper.yml"
   repository_dispatch:
     types: [blackboard_trigger]
 
@@ -14,6 +18,7 @@ jobs:
       - name: Validate Worker Syntax & Unit Tests
         run: |
           node --check edge-worker/src/index.js
+          node --test edge-worker/src/index.test.mjs
           python3 -m py_compile swarm-hub/worker_loop.py
           python3 -m py_compile sleep-lab/sleep_trainer.py
 
