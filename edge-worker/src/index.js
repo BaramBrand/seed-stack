@@ -219,7 +219,7 @@ async function pushToUpstash(env, message) {
 }
 
 async function buildHybridVector(env, text) {
-  const gUrl = "https://googleapis.com" + env.GEMINI_KEY;
+  const gUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=" + env.GEMINI_KEY;
   const gRes = await fetch(gUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
