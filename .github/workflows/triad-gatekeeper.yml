@@ -2,7 +2,7 @@ name: Adversarial Triad Gatekeeper
 
 on:
   push:
-    branches: [canary-twin]
+    branches: [canary-twin, "security/**"]
   pull_request:
     paths:
       - "edge-worker/**"
