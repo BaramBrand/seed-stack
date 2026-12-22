@@ -2,7 +2,7 @@ name: Deploy Edge Brain
 on:
   push:
     branches: [main]
-    paths: ['edge-worker/**']
+    paths: ['edge-worker/**', '.github/workflows/deploy-edge.yml']
 
 jobs:
   deploy:
@@ -12,15 +12,19 @@ jobs:
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          workingDirectory: 'edge-worker'
+          workingDirectory: "edge-worker"
           command: d1 execute blackboard_db --remote --file=schema.sql
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          workingDirectory: 'edge-worker'
+          workingDirectory: "edge-worker"
           secrets: |
+            MASTER_TOKEN
+            GEMINI_KEY
             UPSTASH_VECTOR_REST_URL
             UPSTASH_VECTOR_REST_TOKEN
         env:
+          MASTER_TOKEN: ${{ secrets.MASTER_TOKEN }}
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           UPSTASH_VECTOR_REST_URL: ${{ secrets.UPSTASH_VECTOR_REST_URL }}
           UPSTASH_VECTOR_REST_TOKEN: ${{ secrets.UPSTASH_VECTOR_REST_TOKEN }}
