@@ -1,0 +1,36 @@
+name: Seed Edge Brain Security Tests
+
+on:
+  push:
+    branches:
+      - canary-twin
+      - "security/**"
+  pull_request:
+    paths:
+      - "edge-worker/**"
+      - ".github/workflows/seed-edge-brain-security.yml"
+
+jobs:
+  seed-edge-brain-auth:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check Worker syntax
+        run: node --check edge-worker/src/index.js
+
+      - name: Run authentication regression tests
+        run: node --test edge-worker/src/index.test.mjs
+
+      - name: Check Python modules
+        run: |
+          python3 -m py_compile swarm-hub/worker_loop.py
+          python3 -m py_compile sleep-lab/sleep_trainer.py

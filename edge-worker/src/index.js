@@ -1,8 +1,22 @@
+function constantTimeEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < left.length; i++) mismatch |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return mismatch === 0;
+}
+
+function isMasterAuthorized(request, env) {
+  const token = env?.MASTER_TOKEN;
+  if (typeof token !== "string" || token.length < 32) return false;
+  const supplied = request.headers.get("Authorization");
+  return constantTimeEqual(supplied, `Bearer ${token}`);
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    if (request.headers.get("Authorization") !== `Bearer ${env.MASTER_TOKEN}`) {
+    if (!isMasterAuthorized(request, env)) {
       return new Response("Unauthorized", { status: 401 });
     }
 
