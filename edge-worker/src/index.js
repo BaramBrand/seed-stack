@@ -113,6 +113,29 @@ export default {
       const active = results.filter(r => r.status === "ACTIVE").length;
       return Response.json({ total_categories: results.length, active_categories: active, active_pairs: Math.floor(active / 2), healthy: active === 36, workspaces: results });
     }
+    
+    if (request.method === "POST" && url.pathname === "/memory/upsert") {
+      const { id, text, metadata } = await request.json();
+      const vec = await buildHybridVector(env, text);
+      const r = await fetch(`${env.UPSTASH_VECTOR_REST_URL}/upsert`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${env.UPSTASH_VECTOR_REST_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ id: id || crypto.randomUUID(), vector: vec.dense, sparseVector: vec.sparse, data: text, metadata: metadata || {} })
+      });
+      return Response.json(await r.json(), { status: r.status });
+    }
+
+    if (request.method === "POST" && url.pathname === "/memory/search") {
+      const { query, topK } = await request.json();
+      const vec = await buildHybridVector(env, query);
+      const r = await fetch(`${env.UPSTASH_VECTOR_REST_URL}/query`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${env.UPSTASH_VECTOR_REST_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ vector: vec.dense, sparseVector: vec.sparse, topK: topK || 5, includeMetadata: true, includeData: true })
+      });
+      return Response.json(await r.json(), { status: r.status });
+    }
+
     return new Response("Seed Edge Brain Active", { status: 200 });
   },
 
@@ -193,4 +216,27 @@ async function pushToUpstash(env, message) {
     headers: { "Authorization": `Bearer ${env.UPSTASH_TOKEN}`, "Content-Type": "application/json" },
     body: JSON.stringify(message)
   });
+}
+
+async function buildHybridVector(env, text) {
+  const gUrl = "https://googleapis.com" + env.GEMINI_KEY;
+  const gRes = await fetch(gUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: { parts: [{ text }] }, outputDimensionality: 768 })
+  });
+  const gData = await gRes.json();
+  const dense = gData.embedding.values;
+
+  const words = text.toLowerCase().replace(/[^a-z0-9_]+/g, " ").trim().split(/\s+/);
+  const buckets = new Map();
+  for (const w of words) {
+    let h = 2166136261;
+    for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w.charCodeAt(i), 16777619);
+    const idx = Math.abs(h) % 50000;
+    buckets.set(idx, (buckets.get(idx) || 0) + 1);
+  }
+  const indices = [...buckets.keys()].sort((a, b) => a - b);
+  const values = indices.map(k => buckets.get(k));
+  return { dense, sparse: { indices, values } };
 }

@@ -24,3 +24,6 @@ for _ in range(10):
 
 status = requests.get(f"{edge}/fleet-status", headers=h, timeout=15).json()
 print(f"FLEET AUDIT -> Categories: {status.get('active_categories')}/36 | Pairs: {status.get('active_pairs')}/18 | Healthy: {status.get('healthy')}")
+
+print("Memory Upsert:", api("/memory/upsert", {"id": "seed-rule-1", "text": "Always validate D1 schema invariants before promoting canary-twin to main.", "metadata": {"cat": 31}}))
+print("Memory Search:", api("/memory/search", {"query": "canary schema invariants", "topK": 1}))
