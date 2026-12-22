@@ -46,20 +46,3 @@ assert 'PENDING' in sql and 'DONE' in sql, 'Missing terminal state invariant'
 print('Formal schema invariants verified.')
           "
 
-  promote-to-main:
-    needs: [swe-build-test, adversarial-redteam, formal-invariant-check]
-    if: github.ref == 'refs/heads/canary-twin'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Fast-Forward Merge Canary to Main
-        run: |
-          git config user.name "Autopoietic-Gatekeeper"
-          git config user.email "bot@seed-stack.local"
-          git checkout main
-          git merge --ff-only origin/canary-twin
-          git push origin main
