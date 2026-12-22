@@ -1,5 +1,5 @@
 name = "seed-edge-brain"
-workers_dev = false
+workers_dev = true
 main = "src/index.js"
 compatibility_date = "2025-01-01"
 
