@@ -162,7 +162,7 @@ async function routeFastInference(env, system, prompt) {
   const endpoints = {
     GROQ: { url: "https://groq.com", key: env.GROQ_KEY, model: "llama-3.3-70b-versatile" },
     CEREBRAS: { url: "https://cerebras.ai", key: env.CEREBRAS_KEY, model: "llama3.3-70b" },
-    GEMINI: { url: "https://googleapis.com", key: env.GEMINI_KEY, model: "gemini-2.5-flash" }
+    GEMINI: { url: "https://googleapis.com", key: (env.GEMINI_KEY || "").trim(), model: "gemini-2.5-flash" }
   };
 
   for (const row of results) {
@@ -219,7 +219,7 @@ async function pushToUpstash(env, message) {
 }
 
 async function buildHybridVector(env, text) {
-  const gUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=" + env.GEMINI_KEY;
+  const gUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=" + (env.GEMINI_KEY || "").trim();
   const gRes = await fetch(gUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
