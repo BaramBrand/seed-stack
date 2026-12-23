@@ -114,7 +114,7 @@ export default {
       return Response.json({ total_categories: results.length, active_categories: active, active_pairs: Math.floor(active / 2), healthy: active === 36, workspaces: results });
     }
     
-    if (request.method === "POST" && url.pathname === "/memory/upsert") {
+    if (request.method === "POST" && url.pathname === "/memory/upsert") { try {
       const { id, text, metadata } = await request.json();
       const vec = await buildHybridVector(env, text);
       const r = await fetch(`${env.UPSTASH_VECTOR_REST_URL}/upsert`, {
