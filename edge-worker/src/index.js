@@ -116,13 +116,18 @@ export default {
     
     if (request.method === "POST" && url.pathname === "/memory/upsert") {
       const { id, text, metadata } = await request.json();
-      const vec = await buildHybridVector(env, text);
-      const r = await fetch(`${env.UPSTASH_VECTOR_REST_URL}/upsert`, {
-        method: "POST",
-        headers: { "Authorization": `Bearer ${env.UPSTASH_VECTOR_REST_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ id: id || crypto.randomUUID(), vector: vec.dense, sparseVector: vec.sparse, data: text, metadata: metadata || {} })
-      });
-      return Response.json(await r.json(), { status: r.status });
+      try {
+    const vec = await buildHybridVector(env, text);
+    const r = await fetch(env.UPSTASH_VECTOR_REST_URL + "/upsert", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + env.UPSTASH_VECTOR_REST_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: id || crypto.randomUUID(), vector: vec.dense, sparseVector: vec.sparse, data: text, metadata: metadata || {} })
+    });
+    const txt = await r.text();
+    return new Response(txt, { status: r.status, headers: { "Content-Type": "application/json" } });
+  } catch (err) {
+    return Response.json({ stage: "upsert", error: String(err), stack: err?.stack }, { status: 500 });
+  }
     }
 
     if (request.method === "POST" && url.pathname === "/memory/search") {
