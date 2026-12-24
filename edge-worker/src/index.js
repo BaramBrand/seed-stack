@@ -13,6 +13,13 @@ function isMasterAuthorized(request, env) {
   return constantTimeEqual(supplied, `Bearer ${token}`);
 }
 
+function sscCompatibilityErrorStatus(error) {
+  if (Number.isInteger(error?.status)) return error.status;
+  const message = String(error?.message || "");
+  if (/configuration_required|identity_not_configured|private_key_(invalid|import_failed)/.test(message)) return 503;
+  return 400;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
