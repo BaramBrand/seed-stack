@@ -258,6 +258,13 @@ function validateLeaseForLegacy(lease, nowMs, requireRun = false) {
   return { id: lease.id, token: lease.token, generation: Number(lease.generation), runId: lease.runId || null, expiresAt: lease.expiresAt || null };
 }
 
+function compatibilityErrorStatus(error) {
+  if (Number.isInteger(error?.status)) return error.status;
+  const message = String(error?.message || "");
+  if (/configuration_required|identity_not_configured|private_key_(invalid|import_failed)/.test(message)) return 503;
+  return 400;
+}
+
 export async function handleSscCompatibilityRoute(request, env, dependencies = {}) {
   const url = new URL(request.url);
   const route = url.pathname;
@@ -267,7 +274,7 @@ export async function handleSscCompatibilityRoute(request, env, dependencies = {
       const bridge = await createSscWorkerBridge(env, dependencies);
       return Response.json(await bridge.claim({ role: url.searchParams.get('role'), node: url.searchParams.get('node') }));
     } catch (error) {
-      return Response.json({ error: String(error.message || 'ssc_claim_failed') }, { status: error.status || (String(error.message).includes('configuration') ? 503 : 400) });
+      return Response.json({ error: String(error.message || 'ssc_claim_failed') }, { status: compatibilityErrorStatus(error) });
     }
   }
   if (request.method !== 'POST') return Response.json({ error: 'method_not_allowed' }, { status: 405 });
