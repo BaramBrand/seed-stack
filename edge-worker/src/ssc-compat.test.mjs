@@ -45,7 +45,7 @@ test("claim preserves Seed Brain response shape but pulls only from signed SSC e
     nonceFactory: () => "nonce-value-000000000000001",
     fetchImpl: makeFetch(() => ({
       task: {
-        taskId: "ssc-task-001",
+        id: "ssc-task-001",
         projectId: "ssc-ai-workers",
         title: "Inspect compatibility",
         description: "Review the bridge.",
