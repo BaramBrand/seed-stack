@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, verify, createPublicKey } from "node:crypto";
+import { generateKeyPairSync, verify, createHash } from "node:crypto";
 import { createSscWorkerBridge } from "./ssc-compat.js";
 
 function pem(type, bytes) {
@@ -94,7 +94,7 @@ test("claim preserves Seed Brain response shape but pulls only from signed SSC e
     "/api/worker/pull",
     calls[0].init.headers["x-ssc-worker-timestamp"],
     calls[0].init.headers["x-ssc-worker-nonce"],
-    require("node:crypto").createHash("sha256").update(calls[0].init.body).digest("hex")
+    createHash("sha256").update(calls[0].init.body).digest("hex")
   ].join("\n");
   assert.equal(verify(null, Buffer.from(canonical), keys.publicKey, signature), true);
 });
