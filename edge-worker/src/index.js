@@ -1,3 +1,4 @@
+import { handleSscCompatibilityRoute } from './ssc-compat.js';
 function constantTimeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) return false;
   let mismatch = 0;
@@ -12,12 +13,27 @@ function isMasterAuthorized(request, env) {
   return constantTimeEqual(supplied, `Bearer ${token}`);
 }
 
+function sscCompatibilityErrorStatus(error) {
+  if (Number.isInteger(error?.status)) return error.status;
+  const message = String(error?.message || "");
+  if (/configuration_required|identity_not_configured|private_key_(invalid|import_failed)/.test(message)) return 503;
+  return 400;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (!isMasterAuthorized(request, env)) {
       return new Response("Unauthorized", { status: 401 });
+    }
+
+    if (url.pathname.startsWith("/ssc/")) {
+      if (env?.SSC_COMPAT_ENABLED !== "true") {
+        return Response.json({ error: "ssc_compatibility_disabled" }, { status: 503 });
+      }
+      const compatibilityResponse = await handleSscCompatibilityRoute(request, env);
+      if (compatibilityResponse) return compatibilityResponse;
     }
 
     if (request.method === "POST" && url.pathname === "/dispatch") {
