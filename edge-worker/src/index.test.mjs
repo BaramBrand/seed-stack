@@ -55,3 +55,14 @@ test("enabled SSC compatibility namespace fails closed until its canonical worke
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, "ssc_worker_configuration_required");
 });
+
+test("enabled SSC compatibility namespace reports missing worker identity as service unavailable", async () => {
+  const token = "d".repeat(40);
+  const response = await worker.fetch(request("/ssc/claim", token), {
+    MASTER_TOKEN: token,
+    SSC_COMPAT_ENABLED: "true",
+    SSC_COORDINATOR_URL: "https://ssc.example.test"
+  }, context());
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "ssc_worker_identity_not_configured");
+});
