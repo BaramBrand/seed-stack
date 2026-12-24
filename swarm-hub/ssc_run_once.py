@@ -13,6 +13,35 @@ from typing import Any, Mapping, Optional
 import requests
 
 
+def _bounded_evidence(provider: Any, output: str, task_id: str, node: str) -> dict[str, Any]:
+    evidence: dict[str, Any] = {
+        "provider": provider,
+        "output": output,
+        "source_task_id": task_id,
+        "seed_worker_node": node,
+    }
+    def encoded_size(value: dict[str, Any]) -> int:
+        return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+    if encoded_size(evidence) <= 20 * 1024:
+        return evidence
+
+    original = output
+    low, high = 0, len(output)
+    while low < high:
+        middle = (low + high + 1) // 2
+        candidate = {**evidence, "output": original[:middle], "output_truncated": True}
+        if encoded_size(candidate) <= 20 * 1024:
+            low = middle
+        else:
+            high = middle - 1
+    evidence["output"] = original[:low]
+    evidence["output_truncated"] = True
+    if encoded_size(evidence) > 20 * 1024:
+        raise RuntimeError("ssc_evidence_metadata_too_large")
+    return evidence
+
+
 def run_once(
     env: Optional[Mapping[str, str]] = None,
     session: Any = requests,
@@ -89,18 +118,21 @@ def run_once(
         raise RuntimeError("seed_inference_response_invalid")
 
     output = inference["output"].strip()
+    task_payload = payload if isinstance(payload, dict) else {}
+    task_kind = str(task_payload.get("task_kind", "research")).strip().lower()
+    evidence_type = {
+        "research": "research_brief",
+        "engineering": "build_report",
+        "documentation": "checkpoint",
+        "testing": "test_report",
+    }.get(task_kind, "research_brief")
     completion_body = {
         "taskId": task_id,
         "lease": lease,
         "result": {
             "summary": output[:2000],
-            "evidence_type": "build_report",
-            "evidence": {
-                "provider": inference.get("provider"),
-                "output": output,
-                "source_task_id": task_id,
-                "seed_worker_node": node,
-            },
+            "evidence_type": evidence_type,
+            "evidence": _bounded_evidence(inference.get("provider"), output, task_id, node),
         },
     }
     completion_response = session.post(

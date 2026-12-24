@@ -1,6 +1,6 @@
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 32 * 1024;
-const MAX_EVIDENCE_BYTES = 24 * 1024;
+const MAX_EVIDENCE_BYTES = 20 * 1024;
 const WORKER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,159}$/;
@@ -169,30 +169,74 @@ export async function createSscWorkerBridge(env, { fetchImpl = globalThis.fetch,
   }
   async function dispatch(input = {}) {
     const proposal = buildProposal(input);
-    const accessJwt = String(env?.SSC_A2A_ACCESS_JWT || '').trim();
+    const accessJwt = String(env?.SSC_TASK_API_ACCESS_JWT || '').trim();
     if (!accessJwt) {
       return { status: 'PENDING_APPROVAL', taskId: proposal.sourceTaskId, persisted: false, requiresHumanApproval: true, autoDispatch: false, proposal };
     }
-    if (accessJwt.split('.').length !== 3 || accessJwt.length > 8192) throw new Error('ssc_a2a_access_jwt_invalid');
+    if (accessJwt.split('.').length !== 3 || accessJwt.length > 8192) throw new Error('ssc_task_api_access_jwt_invalid');
     const projectId = String(env.SSC_PROJECT_ID || 'ssc-ai-workers').trim();
-    const skillId = ({ engineering: 'backend', research: 'research', documentation: 'docs', testing: 'qa-security' })[proposal.task.taskKind];
-    const messageId = 'seed-brain-' + (await sha256Hex(proposal.sourceTaskId)).slice(0, 48);
-    const messageText = proposal.task.title + '\n\n' + proposal.task.description + '\n\nAcceptance criteria:\n' + proposal.task.successCriteria;
-    const response = await fetchImpl(new URL('/a2a', base), {
+    const assignedAgent = String(env.SSC_AGENT_PROFILE_ID || 'protocols').trim().toLowerCase();
+    const allowedProfiles = new Set(['architect','backend','flutter','web','protocols','qa-security','data','quant','research','risk','docs']);
+    if (!allowedProfiles.has(assignedAgent)) throw new Error('ssc_agent_profile_invalid');
+    const idempotencyKey = 'seed-brain-' + (await sha256Hex(proposal.sourceTaskId)).slice(0, 48);
+    const requiredDataScopes = Array.isArray(input.requiredDataScopes)
+      ? input.requiredDataScopes
+      : (Array.isArray(proposal.task.requiredDataScopes) ? proposal.task.requiredDataScopes : ['public']);
+    const requestBody = {
+      title: proposal.task.title,
+      description: proposal.task.description + '\n\nSeed Brain source task: ' + proposal.sourceTaskId,
+      project_id: projectId,
+      assigned_agent: assignedAgent,
+      task_kind: 'standard',
+      execution: {
+        workspace_type: proposal.task.workspaceType,
+        required_capability: proposal.task.requiredCapability,
+        source_revision: proposal.task.sourceRevision,
+        acceptance_criteria: proposal.task.acceptanceCriteria,
+        allowed_tools: proposal.task.allowedTools,
+        required_data_scopes: requiredDataScopes,
+        prohibited_actions: ['merge','deploy','publish','secrets','unpause']
+      }
+    };
+    const response = await fetchImpl(new URL('/api/tasks', base), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'a2a-version': '1.0', 'cf-access-jwt-assertion': accessJwt },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: messageId, method: 'SendMessage',
-        params: { message: { role: 'ROLE_USER', messageId, parts: [{ text: messageText }],
-          metadata: { projectId, skillId, source: 'seed-edge-brain', sourceTaskId: proposal.sourceTaskId } } }
-      })
+      headers: {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+        'cf-access-jwt-assertion': accessJwt,
+        'idempotency-key': idempotencyKey
+      },
+      body: JSON.stringify(requestBody)
     });
-    const payload = await parseResponse(response);
-    if (payload.error) throw new Error(String(payload.error.message || 'ssc_a2a_submission_failed'));
-    const canonicalTask = payload.result?.task;
-    if (payload.jsonrpc !== '2.0' || payload.id !== messageId || !canonicalTask?.id) throw new Error('ssc_a2a_receipt_invalid');
+    let canonicalTask = await parseResponse(response);
+    if (typeof canonicalTask.task_id === 'string' && canonicalTask.status === 'pending_approval' &&
+        canonicalTask.worker_execution !== true) {
+      // The coordinator's idempotent replay response is intentionally minimal.
+      // Read the authorized task list to verify the already-persisted execution metadata.
+      const listResponse = await fetchImpl(new URL('/api/tasks?project_id=' + encodeURIComponent(projectId), base), {
+        method: 'GET',
+        headers: { 'cache-control': 'no-store', 'cf-access-jwt-assertion': accessJwt }
+      });
+      const listed = await parseResponse(listResponse);
+      const existing = Array.isArray(listed.tasks)
+        ? listed.tasks.find(task => task.task_id === canonicalTask.task_id)
+        : null;
+      if (existing) {
+        canonicalTask = {
+          ...canonicalTask,
+          ...existing,
+          worker_execution: Boolean(existing.workspace_type && existing.required_capability &&
+            existing.source_revision && existing.success_criteria)
+        };
+      }
+    }
+    if (typeof canonicalTask.task_id !== 'string' || canonicalTask.status !== 'pending_approval' ||
+        canonicalTask.worker_execution !== true || canonicalTask.required_capability !== proposal.task.requiredCapability ||
+        canonicalTask.source_revision !== proposal.task.sourceRevision) {
+      throw new Error('ssc_task_api_receipt_invalid');
+    }
     return {
-      status: 'QUEUED', taskId: canonicalTask.id, sourceTaskId: proposal.sourceTaskId,
+      status: 'PENDING_APPROVAL', taskId: canonicalTask.task_id, sourceTaskId: proposal.sourceTaskId,
       canonicalStatus: 'pending_approval', requiresHumanApproval: true, autoDispatch: false,
       persisted: true, canonicalTask
     };

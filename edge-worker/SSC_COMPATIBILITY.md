@@ -11,7 +11,7 @@ The routes are deliberately namespaced so the original API remains available:
 | Compatibility route | Behavior | Canonical destination |
 |---|---|---|
 | `GET /ssc/claim?role=...&node=...` | Familiar `CLAIMED` / `IDLE` response with task and lease | Signed `POST /api/worker/pull` |
-| `POST /ssc/dispatch` | Creates an approval-required proposal; never auto-dispatches | Cloudflare Access-authenticated `POST /a2a` |
+| `POST /ssc/dispatch` | Creates a complete execution-bearing proposal; never auto-dispatches | Cloudflare Access-authenticated `POST /api/tasks` |
 | `POST /ssc/heartbeat` | Familiar `ALIVE` response | Signed `POST /api/worker/heartbeat` |
 | `POST /ssc/complete` | Familiar `RECORDED` response | Signed `POST /api/worker/complete`; canonical status is `awaiting_review` |
 
@@ -36,7 +36,7 @@ Before any real request can succeed, the Seed Brain Worker environment needs own
 | `SSC_COORDINATOR_URL` | HTTPS origin for the deployed canonical SSC coordinator |
 | `SSC_WORKER_ID` | Enrolled SSC identity; proposed ID is `worker-seed-brain-01` |
 | `SSC_WORKER_PRIVATE_KEY_PEM` | Ed25519 private key for signed pull, heartbeat and completion; secret only |
-| `SSC_A2A_ACCESS_JWT` | Optional Cloudflare Access JWT for A2A task proposals; secret only |
+| `SSC_TASK_API_ACCESS_JWT` | Optional Cloudflare Access assertion for canonical task proposals; secret only |
 | `SSC_PROJECT_ID` | Optional project scope; defaults to `ssc-ai-workers` |
 | `SSC_COMPAT_ENABLED` | Explicit opt-in flag; remains disabled until canonical prerequisites are verified |
 
@@ -79,3 +79,8 @@ The runner expects `EDGE_WORKER_URL` and `MASTER_TOKEN` for the Seed Brain Worke
 5. Keep the existing native Seed Brain routes and database available until a separate, reviewed cutover decision exists.
 
 **This PR is source preparation, not a live cutover or deployment.**
+
+
+## Canonical task envelope alignment
+
+POST /ssc/dispatch submits to the authenticated canonical POST /api/tasks endpoint, not A2A SendMessage, because the REST task API persists the worker execution envelope. The request carries an idempotency key, assigned_agent=protocols, task_kind=standard, and the capability-specific execution object. It creates a pending-approval task only. Configure SSC_TASK_API_ACCESS_JWT as a protected secret. The legacy SSC_A2A_ACCESS_JWT name is not used. Completion evidence is limited to 20 KiB to match the canonical worker runtime.

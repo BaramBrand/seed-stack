@@ -192,18 +192,17 @@ test("dispatch without A2A Access identity returns a local proposal and performs
   assert.equal(calls.length, 0);
 });
 
-test("dispatch with an owner-supplied Access JWT submits an A2A proposal, not an auto-dispatch", async () => {
+test("dispatch persists a complete execution contract through the canonical task API", async () => {
   const keys = pair();
   const calls = [];
-  const bridge = await createSscWorkerBridge(baseEnv(keys, { SSC_A2A_ACCESS_JWT: "header.payload.signature" }), {
-    fetchImpl: makeFetch((url, init) => {
-      const request = JSON.parse(init.body);
-      return {
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { task: { id: "ssc-a2a-task-001", status: { state: "TASK_STATE_INPUT_REQUIRED" } } }
-      };
-    }, calls)
+  const bridge = await createSscWorkerBridge(baseEnv(keys, { SSC_TASK_API_ACCESS_JWT: "header.payload.signature" }), {
+    fetchImpl: makeFetch(() => ({
+      task_id: "ssc-a2a-task-001",
+      status: "pending_approval",
+      worker_execution: true,
+      required_capability: "engineering",
+      source_revision: "0123456789abcdef0123456789abcdef01234567"
+    }), calls)
   });
   const result = await bridge.dispatch({
     sourceTaskId: "brain-task-002",
@@ -212,16 +211,93 @@ test("dispatch with an owner-supplied Access JWT submits an A2A proposal, not an
     payload: { title: "Test repair", description: "Fix the regression." },
     requestedTools: ["read", "search", "test"]
   });
-  assert.equal(calls[0].url.pathname, "/a2a");
+  assert.equal(calls[0].url.pathname, "/api/tasks");
+  assert.equal(calls[0].init.method, "POST");
   assert.equal(calls[0].init.headers["cf-access-jwt-assertion"], "header.payload.signature");
-  const rpc = JSON.parse(calls[0].init.body);
-  assert.equal(rpc.method, "SendMessage");
-  assert.equal(rpc.params.message.metadata.projectId, "ssc-ai-workers");
-  assert.equal(rpc.params.message.metadata.sourceTaskId, "brain-task-002");
-  assert.equal(result.status, "QUEUED");
+  assert.ok(calls[0].init.headers["idempotency-key"].startsWith("seed-brain-"));
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.project_id, "ssc-ai-workers");
+  assert.equal(body.assigned_agent, "protocols");
+  assert.equal(body.task_kind, "standard");
+  assert.equal(body.execution.workspace_type, "agent");
+  assert.equal(body.execution.required_capability, "engineering");
+  assert.equal(body.execution.source_revision, "0123456789abcdef0123456789abcdef01234567");
+  assert.deepEqual(body.execution.allowed_tools, ["read", "search", "test"]);
+  assert.deepEqual(body.execution.required_data_scopes, ["public"]);
+  assert.deepEqual(body.execution.prohibited_actions, ["merge", "deploy", "publish", "secrets", "unpause"]);
+  assert.equal(result.status, "PENDING_APPROVAL");
+  assert.equal(result.taskId, "ssc-a2a-task-001");
   assert.equal(result.canonicalStatus, "pending_approval");
   assert.equal(result.requiresHumanApproval, true);
   assert.equal(result.autoDispatch, false);
+  assert.equal(result.persisted, true);
+});
+
+test("dispatch idempotent replay verifies the existing task execution metadata", async () => {
+  const keys = pair();
+  const calls = [];
+  const bridge = await createSscWorkerBridge(baseEnv(keys, { SSC_TASK_API_ACCESS_JWT: "header.payload.signature" }), {
+    fetchImpl: makeFetch((url, init) => {
+      if (init.method === "POST") return {
+        task_id: "ssc-a2a-task-replay", status: "pending_approval"
+      };
+      return {
+        tasks: [{
+          task_id: "ssc-a2a-task-replay",
+          status: "pending_approval",
+          workspace_type: "agent",
+          required_capability: "research",
+          source_revision: "0123456789abcdef0123456789abcdef01234567",
+          success_criteria: "Return a concise result summary."
+        }]
+      };
+    }, calls)
+  });
+  const result = await bridge.dispatch({
+    sourceTaskId: "brain-task-replay",
+    sourceRevision: "0123456789abcdef0123456789abcdef01234567",
+    category: "GENERAL",
+    payload: { title: "Replay research", description: "Check idempotent replay." }
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url.pathname, "/api/tasks");
+  assert.equal(calls[1].url.pathname, "/api/tasks");
+  assert.equal(calls[1].url.searchParams.get("project_id"), "ssc-ai-workers");
+  assert.equal(result.taskId, "ssc-a2a-task-replay");
+  assert.equal(result.persisted, true);
+});
+
+test("completion accepts evidence exactly at the canonical 20 KiB limit", async () => {
+  const keys = pair();
+  const calls = [];
+  const bridge = await createSscWorkerBridge(baseEnv(keys), {
+    fetchImpl: makeFetch(() => ({
+      taskId: "ssc-task-001", status: "awaiting_review", reviewStatus: "pending", evidenceId: "evidence-boundary"
+    }), calls)
+  });
+  const lease = { id: "lease-001", token: "l".repeat(48), generation: 2, runId: "run-001" };
+  const prefixBytes = new TextEncoder().encode(JSON.stringify({ data: "" })).byteLength;
+  const evidence = { data: "x".repeat(20 * 1024 - prefixBytes) };
+  assert.equal(new TextEncoder().encode(JSON.stringify(evidence)).byteLength, 20 * 1024);
+  const result = await bridge.complete({
+    taskId: "ssc-task-001", lease,
+    result: { summary: "boundary", evidence_type: "test_report", evidence }
+  });
+  assert.equal(result.status, "RECORDED");
+  assert.equal(calls.length, 1);
+});
+
+test("completion rejects evidence above the canonical 20 KiB limit before network I/O", async () => {
+  const keys = pair();
+  const calls = [];
+  const bridge = await createSscWorkerBridge(baseEnv(keys), { fetchImpl: makeFetch(() => ({}), calls) });
+  const lease = { id: "lease-001", token: "l".repeat(48), generation: 2, runId: "run-001" };
+  const evidence = { data: "x".repeat(20 * 1024) };
+  await assert.rejects(bridge.complete({
+    taskId: "ssc-task-001", lease,
+    result: { summary: "oversized", evidence_type: "test_report", evidence }
+  }), /evidence_too_large/);
+  assert.equal(calls.length, 0);
 });
 
 test("unsupported categories and missing source revisions are rejected without provider calls", async () => {
