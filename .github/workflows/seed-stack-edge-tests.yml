@@ -5,6 +5,8 @@ on:
       - integration/ssc-compatibility-bridge-2026-12-24
     paths:
       - "edge-worker/**"
+      - "swarm-hub/ssc_run_once.py"
+      - "swarm-hub/ssc_run_once_test.py"
       - ".github/workflows/seed-stack-edge-tests.yml"
   pull_request:
     branches:
@@ -22,5 +24,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install swarm runner test dependency
+        run: python -m pip install requests
       - name: Run Edge Worker tests
         run: node --test edge-worker/src/index.test.mjs edge-worker/src/ssc-compat.test.mjs
+      - name: Run optional SSC swarm runner tests
+        run: python -m unittest discover -s swarm-hub -p "ssc_run_once_test.py" -v
