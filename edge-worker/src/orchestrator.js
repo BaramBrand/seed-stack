@@ -152,6 +152,28 @@ export function resolveProviderDispatch(provider, env = {}) {
   throw new Error("integration_provider_invalid");
 }
 
+export function buildProjectResultFilter(projectId) {
+  const scope = String(projectId || "");
+  if (!PROJECT_IDS.has(scope)) throw new Error("project_scope_invalid");
+  return "type = 'run_result' AND project_id = '" + scope + "'";
+}
+
+export function sanitizeApprovedSummary(value) {
+  if (typeof value !== "string") return "";
+  let summary = value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim();
+  const redactions = [
+    /\bBearer\s+[A-Za-z0-9._~+\/-]{20,}/gi,
+    /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
+    /\bsk-[A-Za-z0-9_-]{20,}\b/g,
+    /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/g,
+    /\bhf_[A-Za-z0-9]{20,}\b/g,
+    /\bAIza[A-Za-z0-9_-]{30,}\b/g,
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+  ];
+  for (const pattern of redactions) summary = summary.replace(pattern, "[REDACTED]");
+  return summary.slice(0, 2000);
+}
+
 export function validateHeartbeatPayload(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new Error("heartbeat_body_invalid");
