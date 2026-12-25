@@ -23,6 +23,6 @@ This Space is a polling adapter for an owner-configured Seed Edge Brain integrat
 
 Do not set `MASTER_TOKEN`, `GH_TOKEN`, `GEMINI_KEY`, or Upstash credentials in the Space. The runner subprocess receives only task/result paths and no integration or provider credentials. The authenticated `POST /execute` endpoint accepts only `run_id` and wakes one queued run; it does not accept arbitrary prompts, commands or artifacts.
 
-The included `seed_runner_adapter.py` is an intentionally fail-closed placeholder. This Space will report standby and will not claim work unless both enable flags are set to `true`. A real adapter must use an owner-approved isolated runtime. This Docker container alone is not a security sandbox.
+To assemble the Space repository, copy the canonical `swarm-hub/worker_loop.py`, `runner.py`, `seed_runner_adapter.py` and `webhook_security.py` files into the Space repository root alongside this Dockerfile. The included `seed_runner_adapter.py` is an intentionally fail-closed placeholder. This Space will report standby and will not claim work unless both enable flags are set to `true`. A real adapter must use an owner-approved isolated runtime. This Docker container alone is not a security sandbox.
 
 No audio/visual consciousness stimulation or human-subject experiment is part of this worker.
