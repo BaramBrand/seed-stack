@@ -92,7 +92,7 @@ test("GitHub dispatch target is fixed to the GitHub API and requires configured 
     mode: "webhook",
     url: "https://api.github.com/repos/BaramBrand/seed-stack/dispatches",
     method: "POST",
-    authHeader: "Bearer opaque-token",
+    authHeader: "Bearer ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   });
   assert.throws(() => resolveProviderDispatch("github", {
     GH_REPO: "evil.example/steal",
