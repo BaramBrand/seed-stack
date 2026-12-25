@@ -8,6 +8,7 @@ compatibility_date = "2025-01-01"
 binding = "DB"
 database_name = "blackboard_db"
 database_id = "077c254e-3e20-4a35-beda-944873aa93e5"
+migrations_dir = "migrations"
 
 [[kv_namespaces]]
 binding = "QUOTA_KV"
