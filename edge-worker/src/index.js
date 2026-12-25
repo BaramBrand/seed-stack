@@ -319,7 +319,7 @@ export default {
         }
         const placeholders = roleIds.map(() => "?").join(",");
         const roleRowsResult = await env.DB.prepare(
-          "SELECT role_id, domain, display_name FROM agent_roles WHERE role_id IN (" + placeholders + ")"
+          "SELECT DISTINCT r.role_id, r.domain, r.display_name FROM agent_roles r WHERE r.role_id IN (" + placeholders + ") AND EXISTS (SELECT 1 FROM workspaces w WHERE w.assigned_role_id = r.role_id AND w.status = 'active' AND w.lane_type = r.domain)"
         ).bind(...roleIds).all();
         const suggestedRoles = rankRoleMatches(rawMatches, roleRowsResult.results || [], input.topK);
         if (!suggestedRoles.length) {
@@ -380,8 +380,8 @@ export default {
           return json({ error: "integration_capability_mismatch" }, 403);
         }
         const pair = await env.DB.prepare(
-          "SELECT p.workspace_id AS primary_workspace_id, v.workspace_id AS verifier_workspace_id, pw.pair_id, pw.lane_type FROM workspace_project_bindings p JOIN workspaces pw ON pw.workspace_id = p.workspace_id JOIN workspace_project_bindings v ON v.project_id = p.project_id AND v.lane_role = 'verifier' AND v.enabled = 1 JOIN workspaces vw ON vw.workspace_id = v.workspace_id WHERE p.project_id = ? AND p.workspace_id = ? AND p.lane_role = 'primary' AND p.enabled = 1 AND v.workspace_id = ? AND pw.pair_id = vw.pair_id AND pw.lane_type = vw.lane_type AND pw.lane_type = ? AND pw.status = 'active' AND vw.status = 'active'"
-        ).bind(run.project_id, primaryWorkspaceId, verifierWorkspaceId, role.domain).first();
+          "SELECT p.workspace_id AS primary_workspace_id, v.workspace_id AS verifier_workspace_id, pw.pair_id, pw.lane_type FROM workspace_project_bindings p JOIN workspaces pw ON pw.workspace_id = p.workspace_id JOIN workspace_project_bindings v ON v.project_id = p.project_id AND v.lane_role = 'verifier' AND v.enabled = 1 JOIN workspaces vw ON vw.workspace_id = v.workspace_id WHERE p.project_id = ? AND p.workspace_id = ? AND p.lane_role = 'primary' AND p.enabled = 1 AND v.workspace_id = ? AND pw.pair_id = vw.pair_id AND pw.workspace_id <> vw.workspace_id AND pw.lane_type = vw.lane_type AND pw.lane_type = ? AND pw.assigned_role_id = ? AND json_extract(pw.metadata, '$.partner_agent_id') = vw.assigned_role_id AND pw.status = 'active' AND vw.status = 'active'"
+        ).bind(run.project_id, primaryWorkspaceId, verifierWorkspaceId, role.domain, selectedRoleId).first();
         if (!pair) return json({ error: "approved_project_workspace_pair_required" }, 409);
         const updated = await env.DB.prepare(
           "UPDATE orchestrator_runs SET assigned_role_id = ?, primary_workspace_id = ?, verifier_workspace_id = ?, integration_id = ?, status = 'queued', approval_id = ?, approved_by = ?, approved_at = unixepoch(), updated_at = unixepoch() WHERE run_id = ? AND status = 'awaiting_approval'"
