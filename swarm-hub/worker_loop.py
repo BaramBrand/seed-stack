@@ -1,39 +1,42 @@
-import os, time, threading, requests
+"""Optional Hugging Face Space poller for the scoped Seed Edge Brain protocol.
+
+Polling is disabled unless both SEED_RUNNER_ENABLED and
+SEED_RUNNER_ADAPTER_READY are explicitly set to true.
+"""
+import os
+import threading
+import time
 from fastapi import FastAPI
+from runner import run_once
 
 app = FastAPI()
-EDGE_URL = os.environ.get("EDGE_WORKER_URL")
-TOKEN = os.environ.get("MASTER_TOKEN")
-HEADERS = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
+POLL_SECONDS = max(30, int(os.environ.get("SEED_POLL_SECONDS", "60")))
 
-def poll_blackboard():
+
+def poll_loop():
     while True:
         try:
-            res = requests.get(f"{EDGE_URL}/claim?role=GENERAL&node=HF_SPACE", headers=HEADERS, timeout=10).json()
-            task = res.get("task")
-            if task:
-                inf = requests.post(
-                    f"{EDGE_URL}/infer",
-                    headers=HEADERS,
-                    json={"prompt": task["payload"]},
-                    timeout=30
-                ).json()
-                requests.post(
-                    f"{EDGE_URL}/complete",
-                    headers=HEADERS,
-                    json={"taskId": task["id"], "result": inf},
-                    timeout=10
-                )
-            else:
-                time.sleep(5)
-        except Exception as e:
-            print(f"Loop error: {e}")
-            time.sleep(10)
+            run_once()
+        except Exception:
+            # Do not log request headers, prompts, lease tokens or stack locals.
+            print("Seed Edge worker cycle failed; lease recovery remains coordinator-owned.")
+        time.sleep(POLL_SECONDS)
+
 
 @app.on_event("startup")
 def start_worker():
-    threading.Thread(target=poll_blackboard, daemon=True).start()
+    enabled = os.environ.get("SEED_RUNNER_ENABLED", "").lower() == "true"
+    adapter_ready = os.environ.get("SEED_RUNNER_ADAPTER_READY", "").lower() == "true"
+    if enabled and adapter_ready:
+        threading.Thread(target=poll_loop, daemon=True).start()
+
 
 @app.get("/")
 def health():
-    return {"status": "SWARM_HUB_ACTIVE", "node": "HF_SPACE_16GB"}
+    enabled = os.environ.get("SEED_RUNNER_ENABLED", "").lower() == "true"
+    adapter_ready = os.environ.get("SEED_RUNNER_ADAPTER_READY", "").lower() == "true"
+    return {
+        "status": "SWARM_HUB_READY" if enabled and adapter_ready else "SWARM_HUB_STANDBY",
+        "runner_enabled": enabled,
+        "adapter_ready": adapter_ready,
+    }
