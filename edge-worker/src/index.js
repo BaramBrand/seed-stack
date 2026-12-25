@@ -19,7 +19,7 @@ function buildGeminiUrl(model, action, apiKey) {
 
 
 async function authenticateIntegration(request, db) {
-  const match = (request.headers.get("Authorization") || "").match(/^Bearer\\s+(.+)$/i);
+  const match = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i);
   const token = match ? match[1].trim() : "";
   if (token.length < 32 || token === "undefined" || token === "null") return null;
   const tokenHash = await sha256Hex(token);
@@ -61,7 +61,7 @@ export default {
 
     const configuredSecret = typeof env.MASTER_TOKEN === "string" ? env.MASTER_TOKEN.trim() : "";
     const authHeader = request.headers.get("Authorization") || "";
-    const match = authHeader.match(/^Bearer\\s+(.+)$/i);
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
     const token = match ? match[1].trim() : "";
     const isIntegrationRoute = path === "/runs/claim" || path === "/runs/complete";
     const adminAuthenticated =
