@@ -8,8 +8,6 @@ seed-edge-scoped-worker:
     - if: '$CI_PIPELINE_SOURCE == "trigger" && $SEED_RUN_ID'
     - when: never
   variables:
-    SEED_RUNNER_ENABLED: "false"
-    SEED_RUNNER_ADAPTER_READY: "false"
     SEED_RUNNER_TIMEOUT_SECONDS: "240"
     SEED_RUNNER_ADAPTER_FILE: "/tmp/seed-stack/swarm-hub/seed_runner_adapter.py"
   before_script:
