@@ -888,6 +888,51 @@ export default {
         return json({ ok: upstashRes.ok, id, upstash: upstashData }, upstashRes.ok ? 200 : 502);
       }
 
+      if (path === "/memory/project-search" && request.method === "POST") {
+        const integration = await authenticateIntegration(request, env.DB);
+        if (!integration) return json({ error: "integration_unauthorized" }, 401);
+        const body = await request.json();
+        const query = typeof body.query === "string" ? body.query.trim() : "";
+        const topK = body.topK === undefined ? 5 : Number(body.topK);
+        if (query.length < 3 || query.length > 4000) {
+          return json({ error: "memory_query_length_invalid" }, 400);
+        }
+        if (!Number.isSafeInteger(topK) || topK < 1 || topK > 10) {
+          return json({ error: "top_k_invalid" }, 400);
+        }
+        if (!env.GEMINI_KEY || !env.UPSTASH_VECTOR_REST_URL || !env.UPSTASH_VECTOR_REST_TOKEN) {
+          return json({ error: "project_memory_not_configured" }, 503);
+        }
+        const projectId = integration.project_scopes[0];
+        const vector = await embedText(query, env.GEMINI_KEY);
+        if (!Array.isArray(vector) || vector.length !== 768) {
+          return json({ error: "semantic_embedding_dimension_invalid" }, 502);
+        }
+        const upstashRes = await fetch(env.UPSTASH_VECTOR_REST_URL.replace(/\/$/, "") + "/query", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + env.UPSTASH_VECTOR_REST_TOKEN,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            vector,
+            sparseVector: buildSparseVector(query),
+            topK,
+            includeMetadata: true,
+            filter: buildProjectResultFilter(projectId),
+          }),
+        });
+        const upstashData = await upstashRes.json();
+        if (!upstashRes.ok) {
+          return json({ error: "project_memory_query_failed" }, 502);
+        }
+        return json({
+          ok: true,
+          project_id: projectId,
+          matches: upstashData.result || upstashData,
+        });
+      }
+
       if (path === "/memory/search" && request.method === "POST") {
         const { query, topK = 5, filter } = await request.json();
         if (!query) return json({ error: "'query' is required" }, 400);
