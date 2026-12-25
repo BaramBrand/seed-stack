@@ -37,5 +37,5 @@ jobs:
           python3 -m py_compile swarm-hub/run_once.py
           python3 -m py_compile swarm-hub/runner.py
           python3 -m py_compile swarm-hub/seed_runner_adapter.py
-          (cd swarm-hub && python3 -m unittest -v test_runner)
+          (cd swarm-hub && python3 -m unittest -v test_runner test_webhook_security)
           python3 -m py_compile sleep-lab/sleep_trainer.py
