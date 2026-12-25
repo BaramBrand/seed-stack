@@ -88,7 +88,7 @@ def execute_with_heartbeats(command, child_env, edge, token, task, lease, timeou
             raise
 
 
-def run_once():
+def run_once(requested_run_id=None):
     if os.environ.get("SEED_RUNNER_ENABLED", "").lower() != "true":
         print("Seed runner disabled; no task claimed.")
         return False
@@ -101,7 +101,7 @@ def run_once():
     if not edge.startswith("https://") or len(token) < 32:
         raise RuntimeError("edge_url_or_project_integration_token_missing")
 
-    run_id = os.environ.get("SEED_RUN_ID", "").strip()
+    run_id = str(requested_run_id or os.environ.get("SEED_RUN_ID", "")).strip()
     claim_payload = {"run_id": run_id} if run_id else {}
     status, claimed = post_json(edge + "/runs/claim", token, claim_payload)
     if status != 200 or not claimed.get("ok"):
