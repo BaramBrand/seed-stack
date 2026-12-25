@@ -152,6 +152,23 @@ export function resolveProviderDispatch(provider, env = {}) {
   throw new Error("integration_provider_invalid");
 }
 
+export function validateHeartbeatPayload(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new Error("heartbeat_body_invalid");
+  }
+  const runId = String(body.run_id || "");
+  if (!RUN_ID.test(runId)) throw new Error("run_id_invalid");
+  const leaseToken = String(body.lease_token || "");
+  if (leaseToken.length < 32 || leaseToken.length > 256) {
+    throw new Error("lease_token_invalid");
+  }
+  const generation = Number(body.lease_generation);
+  if (!Number.isSafeInteger(generation) || generation < 1) {
+    throw new Error("lease_generation_invalid");
+  }
+  return { run_id: runId, lease_token: leaseToken, lease_generation: generation };
+}
+
 export function validateCompletionPayload(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new Error("completion_body_invalid");
