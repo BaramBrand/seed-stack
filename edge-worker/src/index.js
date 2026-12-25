@@ -501,11 +501,13 @@ export default {
             }),
           });
         }
-        const responseText = (await outboundResponse.text()).slice(0, 1000);
+        // Keep provider response bodies out of D1: never persist an echoed
+        // token, task prompt, or untrusted remote response as an external ref.
+        await outboundResponse.arrayBuffer();
         if (!outboundResponse.ok) {
           await env.DB.prepare(
             "UPDATE dispatch_outbox SET status = 'failed', last_error = ?, updated_at = unixepoch() WHERE dispatch_id = ?"
-          ).bind("provider_http_" + outboundResponse.status + ": " + responseText.slice(0, 300), dispatchId).run();
+          ).bind("provider_http_" + outboundResponse.status, dispatchId).run();
           return json({
             error: "provider_dispatch_failed",
             provider: integration.provider,
@@ -514,7 +516,7 @@ export default {
         }
         await env.DB.prepare(
           "UPDATE dispatch_outbox SET status = 'sent', external_reference = ?, updated_at = unixepoch() WHERE dispatch_id = ?"
-        ).bind(responseText, dispatchId).run();
+        ).bind("http_" + outboundResponse.status, dispatchId).run();
         return json({ ok: true, mode: "webhook", provider: integration.provider, run_id: runId, dispatch_id: dispatchId }, 202);
       }
 
