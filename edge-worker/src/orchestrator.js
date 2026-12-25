@@ -133,7 +133,7 @@ export function resolveProviderDispatch(provider, env = {}) {
 
   if (provider === "huggingface") {
     const rawUrl = String(env.HF_SPACE_EXECUTE_URL || "");
-    const token = String(env.HF_SPACE_API_TOKEN || "");
+    const token = String(env.HF_SPACE_WEBHOOK_TOKEN || "");
     let url;
     try { url = new URL(rawUrl); } catch { throw new Error("huggingface_execute_url_invalid"); }
     if (url.protocol !== "https:" || !url.hostname.endsWith(".hf.space") ||
