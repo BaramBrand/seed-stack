@@ -1,0 +1,22 @@
+stages:
+  - seed-worker
+
+seed-edge-scoped-worker:
+  stage: seed-worker
+  image: python:3.11-slim
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "trigger" && $SEED_RUN_ID'
+    - when: never
+  variables:
+    SEED_RUNNER_ENABLED: "false"
+    SEED_RUNNER_ADAPTER_READY: "false"
+    SEED_RUNNER_TIMEOUT_SECONDS: "240"
+    SEED_RUNNER_ADAPTER_FILE: "/tmp/seed-stack/swarm-hub/seed_runner_adapter.py"
+  before_script:
+    - git clone --depth 1 https://github.com/BaramBrand/seed-stack.git /tmp/seed-stack
+  script:
+    - python3 -m py_compile /tmp/seed-stack/swarm-hub/runner.py
+    - python3 /tmp/seed-stack/swarm-hub/run_once.py
+  # Configure these as masked/protected GitLab CI variables per project:
+  # EDGE_BRAIN_URL and EDGE_INTEGRATION_TOKEN.
+  # Do not add MASTER_TOKEN or provider credentials to this runner.
