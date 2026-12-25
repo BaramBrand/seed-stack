@@ -105,7 +105,7 @@ export function resolveProviderDispatch(provider, env = {}) {
   if (provider === "github") {
     const repo = String(env.GH_REPO || "");
     const token = String(env.GH_TOKEN || "");
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) {
       throw new Error("github_repository_invalid");
     }
     if (token.length < 20) throw new Error("github_dispatch_not_configured");
