@@ -17,6 +17,27 @@ function buildGeminiUrl(model, action, apiKey) {
   return endpoint.toString();
 }
 
+
+async function authenticateIntegration(request, db) {
+  const match = (request.headers.get("Authorization") || "").match(/^Bearer\\s+(.+)$/i);
+  const token = match ? match[1].trim() : "";
+  if (token.length < 32 || token === "undefined" || token === "null") return null;
+  const tokenHash = await sha256Hex(token);
+  const row = await db.prepare(
+    "SELECT integration_id, provider, project_scopes_json, capabilities_json, status FROM integrations WHERE token_sha256 = ? AND status = 'active'"
+  ).bind(tokenHash).first();
+  if (!row) return null;
+  try {
+    row.project_scopes = JSON.parse(row.project_scopes_json || "[]");
+    row.capabilities = JSON.parse(row.capabilities_json || "[]");
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(row.project_scopes) || row.project_scopes.length !== 1 ||
+      !Array.isArray(row.capabilities)) return null;
+  return row;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
