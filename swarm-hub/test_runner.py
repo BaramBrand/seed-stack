@@ -27,7 +27,7 @@ class RunnerSafetyTests(unittest.TestCase):
             adapter = Path(directory) / "adapter.py"
             adapter.write_text("# owner adapter fixture\n", encoding="utf-8")
 
-            def fake_subprocess(command, cwd, env, timeout, check, capture_output, text):
+            def fake_execute_with_heartbeats(command, child_env, edge, token, task, lease, timeout):
                 forbidden = {
                     "EDGE_INTEGRATION_TOKEN",
                     "MASTER_TOKEN",
@@ -38,15 +38,14 @@ class RunnerSafetyTests(unittest.TestCase):
                     "UPSTASH_VECTOR_REST_TOKEN",
                     "GEMINI_KEY",
                 }
-                self.assertTrue(forbidden.isdisjoint(env.keys()))
+                self.assertTrue(forbidden.isdisjoint(child_env.keys()))
+                self.assertEqual(edge, "https://seed-edge-brain.example")
+                self.assertEqual(token, "i" * 64)
+                self.assertEqual(task["run_id"], "run-12345678")
+                self.assertEqual(lease["generation"], 1)
+                self.assertEqual(timeout, "240")
                 result_path = Path(command[-1])
                 result_path.write_text(json.dumps({"summary": "bounded test completed"}), encoding="utf-8")
-
-                class Completed:
-                    returncode = 0
-                    stdout = ""
-                    stderr = ""
-                return Completed()
 
             responses = [
                 (200, {
@@ -72,7 +71,7 @@ class RunnerSafetyTests(unittest.TestCase):
                 "SEED_RUNNER_ADAPTER_FILE": str(adapter),
             }, clear=True):
                 with patch.object(runner, "post_json", side_effect=responses) as mocked_post:
-                    with patch.object(runner.subprocess, "run", side_effect=fake_subprocess):
+                    with patch.object(runner, "execute_with_heartbeats", side_effect=fake_execute_with_heartbeats):
                         self.assertTrue(runner.run_once())
 
                 self.assertEqual(mocked_post.call_count, 2)
