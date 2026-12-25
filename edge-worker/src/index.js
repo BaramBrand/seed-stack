@@ -4,6 +4,7 @@ import {
   normalizeIntegrationRegistration,
   resolveProviderDispatch,
   validateCompletionPayload,
+  validateHeartbeatPayload,
   sha256Hex,
   constantTimeEqual,
 } from "./orchestrator.js";
@@ -573,6 +574,59 @@ export default {
         });
       }
 
+      if (path === "/runs/heartbeat" && request.method === "POST") {
+        const integration = await authenticateIntegration(request, env.DB);
+        if (!integration) return json({ error: "integration_unauthorized" }, 401);
+        const heartbeat = validateHeartbeatPayload(await request.json());
+        if (!integration.project_scopes.includes(
+          await env.DB.prepare("SELECT project_id FROM orchestrator_runs WHERE run_id = ? AND integration_id = ?")
+            .bind(heartbeat.run_id, integration.integration_id)
+            .first().then((row) => row?.project_id || "")
+        )) {
+          return json({ error: "integration_project_scope_mismatch" }, 403);
+        }
+        const run = await env.DB.prepare(
+          "SELECT status, lease_token_sha256, lease_generation, lease_expires_at FROM orchestrator_runs WHERE run_id = ? AND integration_id = ?"
+        ).bind(heartbeat.run_id, integration.integration_id).first();
+        if (!run || run.status !== "running") {
+          return json({ error: "active_run_lease_not_found" }, 409);
+        }
+        const now = Math.floor(Date.now() / 1000);
+        if (!run.lease_expires_at || Number(run.lease_expires_at) < now) {
+          return json({ error: "run_lease_expired" }, 409);
+        }
+        if (Number(run.lease_generation) !== heartbeat.lease_generation) {
+          return json({ error: "lease_generation_invalid" }, 409);
+        }
+        const suppliedHash = await sha256Hex(heartbeat.lease_token);
+        if (!constantTimeEqual(suppliedHash, run.lease_token_sha256 || "")) {
+          return json({ error: "run_lease_token_invalid" }, 401);
+        }
+        const newExpiry = now + 300;
+        const renewed = await env.DB.prepare(
+          "UPDATE orchestrator_runs SET lease_expires_at = ?, updated_at = unixepoch() WHERE run_id = ? AND integration_id = ? AND status = 'running' AND lease_generation = ? AND lease_token_sha256 = ? AND lease_expires_at >= ?"
+        ).bind(
+          newExpiry,
+          heartbeat.run_id,
+          integration.integration_id,
+          heartbeat.lease_generation,
+          suppliedHash,
+          now
+        ).run();
+        if ((renewed.meta?.changes || 0) !== 1) {
+          return json({ error: "lease_heartbeat_conflict" }, 409);
+        }
+        await env.DB.prepare(
+          "UPDATE integrations SET last_seen_at = unixepoch() WHERE integration_id = ?"
+        ).bind(integration.integration_id).run();
+        return json({
+          ok: true,
+          run_id: heartbeat.run_id,
+          lease_generation: heartbeat.lease_generation,
+          lease_expires_at: newExpiry,
+        });
+      }
+
       if (path === "/runs/complete" && request.method === "POST") {
         const integration = await authenticateIntegration(request, env.DB);
         if (!integration) return json({ error: "integration_unauthorized" }, 401);
@@ -656,6 +710,12 @@ export default {
       }
 
       if (path === "/swarm/dispatch" && request.method === "POST") {
+        return json({
+          error: "legacy_direct_dispatch_disabled",
+          replacement: "/swarm/auto-dispatch -> /runs/approve -> /dispatch/webhook",
+          reason: "The legacy route is not project-scoped and does not provide a verifiable human approval receipt.",
+        }, 410);
+        /* Legacy implementation retained temporarily for source-history review only.
         const { tasks = [], execute_now = true } = await request.json();
         if (!tasks.length) return json({ error: "Provide a non-empty 'tasks' array" }, 400);
 
@@ -729,6 +789,7 @@ export default {
         );
 
         return json({ ok: true, count: formatted.length, results: formatted });
+        */
       }
 
       if (path === "/memory/index-roles" && request.method === "POST") {
