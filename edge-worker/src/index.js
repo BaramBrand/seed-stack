@@ -182,6 +182,477 @@ export default {
         }
         return json({ ok: true, upserted_agents: roles.length });
       }
+
+      if (path === "/integrations/register" && request.method === "POST") {
+        const registration = normalizeIntegrationRegistration(await request.json());
+        const existing = await env.DB.prepare(
+          "SELECT integration_id FROM integrations WHERE integration_id = ? OR token_sha256 = ?"
+        ).bind(registration.integration_id, registration.token_sha256).first();
+        if (existing) return json({ error: "integration_already_registered" }, 409);
+        await env.DB.prepare(
+          "INSERT INTO integrations (integration_id, provider, token_sha256, project_scopes_json, capabilities_json, status) VALUES (?, ?, ?, ?, ?, 'pending')"
+        ).bind(
+          registration.integration_id,
+          registration.provider,
+          registration.token_sha256,
+          JSON.stringify(registration.project_scopes),
+          JSON.stringify(registration.capabilities)
+        ).run();
+        return json({
+          ok: true,
+          integration_id: registration.integration_id,
+          provider: registration.provider,
+          project_scope: registration.project_scopes[0],
+          status: "pending",
+          approval_required: true,
+        }, 201);
+      }
+
+      if (path === "/integrations/approve" && request.method === "POST") {
+        const body = await request.json();
+        const integrationId = String(body.integration_id || "");
+        const approvedBy = String(body.approved_by || "").trim();
+        const approvalId = String(body.approval_id || "").trim();
+        if (!integrationId || !approvedBy || !approvalId) {
+          return json({ error: "integration_approval_fields_required" }, 400);
+        }
+        const result = await env.DB.prepare(
+          "UPDATE integrations SET status = 'active', approved_by = ?, approval_id = ?, approved_at = unixepoch() WHERE integration_id = ? AND status = 'pending'"
+        ).bind(approvedBy, approvalId, integrationId).run();
+        if ((result.meta?.changes || 0) !== 1) {
+          return json({ error: "pending_integration_not_found" }, 404);
+        }
+        return json({ ok: true, integration_id: integrationId, status: "active", approved_by: approvedBy });
+      }
+
+      if (path === "/workspaces/bind" && request.method === "POST") {
+        const body = await request.json();
+        const projectId = String(body.project_id || "");
+        const workspaceId = String(body.workspace_id || "");
+        const laneRole = String(body.lane_role || "");
+        const enabled = body.enabled === true;
+        if (!["ssc-ai-workers", "pcg", "oracle-initiative", "revenue_foundry"].includes(projectId) ||
+            !workspaceId || !["primary", "verifier"].includes(laneRole)) {
+          return json({ error: "workspace_binding_fields_invalid" }, 400);
+        }
+        const workspace = await env.DB.prepare(
+          "SELECT workspace_id, pair_id, lane_type, status FROM workspaces WHERE workspace_id = ?"
+        ).bind(workspaceId).first();
+        if (!workspace || workspace.status !== "active") {
+          return json({ error: "workspace_not_active" }, 409);
+        }
+        const approvalId = String(body.approval_id || "").trim();
+        const approvedBy = String(body.approved_by || "").trim();
+        if (enabled && (!approvalId || !approvedBy)) {
+          return json({ error: "human_approval_required" }, 428);
+        }
+        const bindingId = "wb_" + projectId + "_" + workspaceId;
+        await env.DB.prepare(
+          "INSERT INTO workspace_project_bindings (binding_id, project_id, workspace_id, lane_role, enabled, approval_id, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, workspace_id) DO UPDATE SET lane_role = excluded.lane_role, enabled = excluded.enabled, approval_id = excluded.approval_id, approved_by = excluded.approved_by, approved_at = excluded.approved_at"
+        ).bind(
+          bindingId, projectId, workspaceId, laneRole, enabled ? 1 : 0,
+          enabled ? approvalId : null, enabled ? approvedBy : null,
+          enabled ? Math.floor(Date.now() / 1000) : null
+        ).run();
+        return json({
+          ok: true,
+          binding_id: bindingId,
+          project_id: projectId,
+          workspace_id: workspaceId,
+          pair_id: workspace.pair_id,
+          lane_type: workspace.lane_type,
+          lane_role: laneRole,
+          enabled,
+        }, 201);
+      }
+
+      if (path === "/swarm/auto-dispatch" && request.method === "POST") {
+        const input = normalizeAutoDispatchInput(await request.json());
+        if (input.idempotency_key) {
+          const previous = await env.DB.prepare(
+            "SELECT run_id, project_id, status, role_matches_json FROM orchestrator_runs WHERE idempotency_key = ?"
+          ).bind(input.idempotency_key).first();
+          if (previous) {
+            return json({
+              ok: true,
+              reused: true,
+              run_id: previous.run_id,
+              project_id: previous.project_id,
+              status: previous.status,
+              suggested_roles: JSON.parse(previous.role_matches_json),
+            });
+          }
+        }
+        if (!env.GEMINI_KEY || !env.UPSTASH_VECTOR_REST_URL || !env.UPSTASH_VECTOR_REST_TOKEN) {
+          return json({ error: "semantic_router_not_configured" }, 503);
+        }
+        const vector = await embedText(input.prompt, env.GEMINI_KEY);
+        if (!Array.isArray(vector) || vector.length !== 768) {
+          return json({ error: "semantic_embedding_dimension_invalid" }, 502);
+        }
+        const searchResponse = await fetch(env.UPSTASH_VECTOR_REST_URL.replace(/\/$/, "") + "/query", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + env.UPSTASH_VECTOR_REST_TOKEN,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            vector,
+            sparseVector: buildSparseVector(input.prompt),
+            topK: Math.min(10, input.topK * 2),
+            includeMetadata: true,
+            filter: { type: "agent_role" },
+          }),
+        });
+        const searchData = await searchResponse.json();
+        if (!searchResponse.ok) return json({ error: "semantic_role_search_failed" }, 502);
+        const matches = searchData.result || searchData;
+        const rawMatches = Array.isArray(matches) ? matches : (matches.matches || []);
+        const roleIds = [...new Set(rawMatches
+          .map((item) => String(item?.metadata?.role_id || ""))
+          .filter((id) => /^[A-Za-z0-9_.:-]{1,128}$/.test(id)))];
+        if (!roleIds.length) {
+          return json({
+            error: "role_index_not_ready",
+            detail: "No indexed specialist-role matches were returned. Index role records before routing.",
+          }, 503);
+        }
+        const placeholders = roleIds.map(() => "?").join(",");
+        const roleRowsResult = await env.DB.prepare(
+          "SELECT role_id, domain, display_name FROM agent_roles WHERE role_id IN (" + placeholders + ")"
+        ).bind(...roleIds).all();
+        const suggestedRoles = rankRoleMatches(rawMatches, roleRowsResult.results || [], input.topK);
+        if (!suggestedRoles.length) {
+          return json({ error: "semantic_matches_not_in_live_role_registry" }, 503);
+        }
+        const runId = "run_" + crypto.randomUUID().replace(/-/g, "");
+        await env.DB.prepare(
+          "INSERT INTO orchestrator_runs (run_id, project_id, prompt, role_matches_json, status, idempotency_key) VALUES (?, ?, ?, ?, 'awaiting_approval', ?)"
+        ).bind(runId, input.project_id, input.prompt, JSON.stringify(suggestedRoles), input.idempotency_key).run();
+        return json({
+          ok: true,
+          run_id: runId,
+          project_id: input.project_id,
+          status: "awaiting_approval",
+          suggested_roles: suggestedRoles,
+          next_step: "An owner must enable a project-scoped primary/verifier workspace pair and approve a selected role before dispatch.",
+          auto_execution: false,
+        }, 202);
+      }
+
+      if (path === "/runs/approve" && request.method === "POST") {
+        const body = await request.json();
+        const runId = String(body.run_id || "");
+        const integrationId = String(body.integration_id || "");
+        const selectedRoleId = String(body.selected_role_id || "");
+        const primaryWorkspaceId = String(body.primary_workspace_id || "");
+        const verifierWorkspaceId = String(body.verifier_workspace_id || "");
+        const approvalId = String(body.approval_id || "").trim();
+        const approvedBy = String(body.approved_by || "").trim();
+        if (!runId || !integrationId || !selectedRoleId || !primaryWorkspaceId ||
+            !verifierWorkspaceId || !approvalId || !approvedBy) {
+          return json({ error: "run_approval_fields_required" }, 400);
+        }
+        const run = await env.DB.prepare(
+          "SELECT * FROM orchestrator_runs WHERE run_id = ?"
+        ).bind(runId).first();
+        if (!run || run.status !== "awaiting_approval") {
+          return json({ error: "run_not_awaiting_approval" }, 409);
+        }
+        const roleMatches = JSON.parse(run.role_matches_json || "[]");
+        if (!roleMatches.some((item) => item.role_id === selectedRoleId)) {
+          return json({ error: "selected_role_not_in_recommendations" }, 403);
+        }
+        const role = await env.DB.prepare(
+          "SELECT role_id, domain FROM agent_roles WHERE role_id = ?"
+        ).bind(selectedRoleId).first();
+        if (!role) return json({ error: "selected_role_not_found" }, 404);
+        const integration = await env.DB.prepare(
+          "SELECT * FROM integrations WHERE integration_id = ? AND status = 'active'"
+        ).bind(integrationId).first();
+        if (!integration) return json({ error: "integration_not_active" }, 409);
+        const scopes = JSON.parse(integration.project_scopes_json || "[]");
+        const capabilities = JSON.parse(integration.capabilities_json || "[]");
+        if (!scopes.includes(run.project_id)) {
+          return json({ error: "integration_project_scope_mismatch" }, 403);
+        }
+        if (!capabilities.includes(role.domain) && !capabilities.includes(selectedRoleId)) {
+          return json({ error: "integration_capability_mismatch" }, 403);
+        }
+        const pair = await env.DB.prepare(
+          "SELECT p.workspace_id AS primary_workspace_id, v.workspace_id AS verifier_workspace_id, pw.pair_id, pw.lane_type FROM workspace_project_bindings p JOIN workspaces pw ON pw.workspace_id = p.workspace_id JOIN workspace_project_bindings v ON v.project_id = p.project_id AND v.lane_role = 'verifier' AND v.enabled = 1 JOIN workspaces vw ON vw.workspace_id = v.workspace_id WHERE p.project_id = ? AND p.workspace_id = ? AND p.lane_role = 'primary' AND p.enabled = 1 AND v.workspace_id = ? AND pw.pair_id = vw.pair_id AND pw.lane_type = vw.lane_type AND pw.lane_type = ? AND pw.status = 'active' AND vw.status = 'active'"
+        ).bind(run.project_id, primaryWorkspaceId, verifierWorkspaceId, role.domain).first();
+        if (!pair) return json({ error: "approved_project_workspace_pair_required" }, 409);
+        const updated = await env.DB.prepare(
+          "UPDATE orchestrator_runs SET assigned_role_id = ?, primary_workspace_id = ?, verifier_workspace_id = ?, integration_id = ?, status = 'queued', approval_id = ?, approved_by = ?, approved_at = unixepoch(), updated_at = unixepoch() WHERE run_id = ? AND status = 'awaiting_approval'"
+        ).bind(
+          selectedRoleId, primaryWorkspaceId, verifierWorkspaceId, integrationId,
+          approvalId, approvedBy, runId
+        ).run();
+        if ((updated.meta?.changes || 0) !== 1) return json({ error: "run_approval_conflict" }, 409);
+        await env.DB.prepare(
+          "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload) VALUES (?, ?, ?, 'run_approved', ?)"
+        ).bind(primaryWorkspaceId, runId, selectedRoleId, JSON.stringify({
+          project_id: run.project_id,
+          verifier_workspace_id: verifierWorkspaceId,
+          integration_id: integrationId,
+          approval_id: approvalId,
+          approved_by: approvedBy,
+        })).run();
+        return json({ ok: true, run_id: runId, status: "queued", project_id: run.project_id, role_id: selectedRoleId });
+      }
+
+      if (path === "/dispatch/webhook" && request.method === "POST") {
+        const body = await request.json();
+        const runId = String(body.run_id || "");
+        const integrationId = String(body.integration_id || "");
+        if (!runId || !integrationId) return json({ error: "dispatch_fields_required" }, 400);
+        const run = await env.DB.prepare(
+          "SELECT * FROM orchestrator_runs WHERE run_id = ?"
+        ).bind(runId).first();
+        if (!run || run.status !== "queued" || !run.approval_id || !run.approved_by) {
+          return json({ error: "approved_queued_run_required" }, 409);
+        }
+        const integration = await env.DB.prepare(
+          "SELECT * FROM integrations WHERE integration_id = ? AND status = 'active'"
+        ).bind(integrationId).first();
+        if (!integration || integration.integration_id !== run.integration_id ||
+            !JSON.parse(integration.project_scopes_json || "[]").includes(run.project_id)) {
+          return json({ error: "active_scoped_integration_required" }, 403);
+        }
+        let target;
+        try {
+          target = resolveProviderDispatch(integration.provider, env);
+        } catch (error) {
+          return json({ error: error.message }, 503);
+        }
+        const dispatchId = "dispatch_" + runId + "_" + integrationId;
+        const prior = await env.DB.prepare(
+          "SELECT status, external_reference FROM dispatch_outbox WHERE dispatch_id = ?"
+        ).bind(dispatchId).first();
+        if (prior?.status === "sent" || prior?.status === "poll_only") {
+          return json({
+            ok: true,
+            already_dispatched: true,
+            mode: prior.status === "poll_only" ? "poll" : "webhook",
+            external_reference: prior.external_reference,
+          });
+        }
+        if (target.mode === "poll") {
+          await env.DB.prepare(
+            "INSERT INTO dispatch_outbox (dispatch_id, run_id, integration_id, provider, status) VALUES (?, ?, ?, ?, 'poll_only') ON CONFLICT(run_id, integration_id) DO UPDATE SET status = 'poll_only', updated_at = unixepoch()"
+          ).bind(dispatchId, runId, integrationId, integration.provider).run();
+          return json({
+            ok: true,
+            mode: "poll",
+            run_id: runId,
+            provider: integration.provider,
+            message: "Notebook workers claim scoped tasks through POST /runs/claim; no inbound webhook is required.",
+          }, 202);
+        }
+        await env.DB.prepare(
+          "INSERT INTO dispatch_outbox (dispatch_id, run_id, integration_id, provider, status, attempts) VALUES (?, ?, ?, ?, 'pending', 1) ON CONFLICT(run_id, integration_id) DO UPDATE SET status = 'pending', attempts = dispatch_outbox.attempts + 1, last_error = NULL, updated_at = unixepoch()"
+        ).bind(dispatchId, runId, integrationId, integration.provider).run();
+
+        let outboundResponse;
+        if (integration.provider === "github") {
+          outboundResponse = await fetch(target.url, {
+            method: "POST",
+            headers: {
+              Authorization: target.authHeader,
+              Accept: "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              event_type: "seed_edge_task",
+              client_payload: {
+                schema_version: 1,
+                run_id: runId,
+                integration_id: integrationId,
+                edge_brain_url: url.origin,
+                project_id: run.project_id,
+              },
+            }),
+          });
+        } else if (integration.provider === "gitlab") {
+          const form = new URLSearchParams({
+            token: String(env.GITLAB_TRIGGER_TOKEN),
+            ref: String(env.GITLAB_TRIGGER_REF || "main"),
+            "variables[SEED_RUN_ID]": runId,
+            "variables[SEED_INTEGRATION_ID]": integrationId,
+            "variables[EDGE_BRAIN_URL]": url.origin,
+          });
+          outboundResponse = await fetch(target.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: form.toString(),
+          });
+        } else {
+          outboundResponse = await fetch(target.url, {
+            method: "POST",
+            headers: { Authorization: target.authHeader, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              schema_version: 1,
+              event_type: "seed_edge_task",
+              run_id: runId,
+              integration_id: integrationId,
+              edge_brain_url: url.origin,
+            }),
+          });
+        }
+        const responseText = (await outboundResponse.text()).slice(0, 1000);
+        if (!outboundResponse.ok) {
+          await env.DB.prepare(
+            "UPDATE dispatch_outbox SET status = 'failed', last_error = ?, updated_at = unixepoch() WHERE dispatch_id = ?"
+          ).bind("provider_http_" + outboundResponse.status + ": " + responseText.slice(0, 300), dispatchId).run();
+          return json({
+            error: "provider_dispatch_failed",
+            provider: integration.provider,
+            provider_status: outboundResponse.status,
+          }, 502);
+        }
+        await env.DB.prepare(
+          "UPDATE dispatch_outbox SET status = 'sent', external_reference = ?, updated_at = unixepoch() WHERE dispatch_id = ?"
+        ).bind(responseText, dispatchId).run();
+        return json({ ok: true, mode: "webhook", provider: integration.provider, run_id: runId, dispatch_id: dispatchId }, 202);
+      }
+
+      if (path === "/runs/claim" && request.method === "POST") {
+        const integration = await authenticateIntegration(request, env.DB);
+        if (!integration) return json({ error: "integration_unauthorized" }, 401);
+        const projectId = integration.project_scopes[0];
+        const body = await request.json().catch(() => ({}));
+        if (body.project_id && body.project_id !== projectId) {
+          return json({ error: "integration_project_scope_mismatch" }, 403);
+        }
+        const query = body.run_id
+          ? "SELECT * FROM orchestrator_runs WHERE run_id = ? AND integration_id = ? AND project_id = ? AND status = 'queued' ORDER BY created_at LIMIT 1"
+          : "SELECT * FROM orchestrator_runs WHERE integration_id = ? AND project_id = ? AND status = 'queued' ORDER BY created_at LIMIT 1";
+        const candidate = body.run_id
+          ? await env.DB.prepare(query).bind(String(body.run_id), integration.integration_id, projectId).first()
+          : await env.DB.prepare(query).bind(integration.integration_id, projectId).first();
+        if (!candidate) return json({ ok: true, task: null, reason: "no_eligible_task" });
+        const leaseToken = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, "");
+        const leaseHash = await sha256Hex(leaseToken);
+        const leaseGeneration = Number(candidate.lease_generation || 0) + 1;
+        const expiresAt = Math.floor(Date.now() / 1000) + 300;
+        const claimed = await env.DB.prepare(
+          "UPDATE orchestrator_runs SET status = 'running', lease_token_sha256 = ?, lease_generation = ?, lease_expires_at = ?, attempts = attempts + 1, updated_at = unixepoch() WHERE run_id = ? AND integration_id = ? AND status = 'queued'"
+        ).bind(leaseHash, leaseGeneration, expiresAt, candidate.run_id, integration.integration_id).run();
+        if ((claimed.meta?.changes || 0) !== 1) return json({ error: "task_claim_conflict" }, 409);
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT OR IGNORE INTO agent_runs (run_id, workspace_id, role_id, status, input_payload, lease_expires_at) VALUES (?, ?, ?, 'running', ?, datetime('now', '+5 minutes'))"
+          ).bind(candidate.run_id, candidate.primary_workspace_id, candidate.assigned_role_id, JSON.stringify(candidate.prompt)),
+          env.DB.prepare(
+            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload) VALUES (?, ?, ?, 'worker_claimed', ?)"
+          ).bind(candidate.primary_workspace_id, candidate.run_id, candidate.assigned_role_id, JSON.stringify({
+            project_id: candidate.project_id,
+            integration_id: integration.integration_id,
+            lease_generation: leaseGeneration,
+            verifier_workspace_id: candidate.verifier_workspace_id,
+          })),
+          env.DB.prepare(
+            "UPDATE integrations SET last_seen_at = unixepoch() WHERE integration_id = ?"
+          ).bind(integration.integration_id),
+        ]);
+        return json({
+          ok: true,
+          task: {
+            run_id: candidate.run_id,
+            project_id: candidate.project_id,
+            prompt: candidate.prompt,
+            role_id: candidate.assigned_role_id,
+            workspace_id: candidate.primary_workspace_id,
+            verifier_workspace_id: candidate.verifier_workspace_id,
+          },
+          lease: { token: leaseToken, generation: leaseGeneration, expires_at: expiresAt },
+        });
+      }
+
+      if (path === "/runs/complete" && request.method === "POST") {
+        const integration = await authenticateIntegration(request, env.DB);
+        if (!integration) return json({ error: "integration_unauthorized" }, 401);
+        const completion = validateCompletionPayload(await request.json());
+        const run = await env.DB.prepare(
+          "SELECT * FROM orchestrator_runs WHERE run_id = ? AND integration_id = ?"
+        ).bind(completion.run_id, integration.integration_id).first();
+        if (!run || run.status !== "running") {
+          return json({ error: "active_run_lease_not_found" }, 409);
+        }
+        const now = Math.floor(Date.now() / 1000);
+        if (!run.lease_expires_at || Number(run.lease_expires_at) < now) {
+          return json({ error: "run_lease_expired" }, 409);
+        }
+        const suppliedHash = await sha256Hex(completion.lease_token);
+        if (!constantTimeEqual(suppliedHash, run.lease_token_sha256 || "")) {
+          return json({ error: "run_lease_token_invalid" }, 401);
+        }
+        const outputJson = JSON.stringify(completion.output);
+        const outputHash = await sha256Hex(outputJson);
+        const updated = await env.DB.prepare(
+          "UPDATE orchestrator_runs SET status = 'awaiting_review', output_json = ?, output_sha256 = ?, artifact_url = ?, lease_token_sha256 = NULL, lease_expires_at = NULL, updated_at = unixepoch(), completed_at = unixepoch() WHERE run_id = ? AND status = 'running' AND lease_generation = ?"
+        ).bind(outputJson, outputHash, completion.artifact_url, run.run_id, run.lease_generation).run();
+        if ((updated.meta?.changes || 0) !== 1) return json({ error: "completion_conflict" }, 409);
+        await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE agent_runs SET status = 'awaiting_review', output_payload = ?, completed_at = datetime('now') WHERE run_id = ?"
+          ).bind(outputJson, run.run_id),
+          env.DB.prepare(
+            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload) VALUES (?, ?, ?, 'worker_output_submitted', ?)"
+          ).bind(run.primary_workspace_id, run.run_id, run.assigned_role_id, JSON.stringify({
+            project_id: run.project_id,
+            output_sha256: outputHash,
+            artifact_url: completion.artifact_url,
+            integration_id: integration.integration_id,
+          })),
+          env.DB.prepare(
+            "UPDATE integrations SET last_seen_at = unixepoch() WHERE integration_id = ?"
+          ).bind(integration.integration_id),
+        ]);
+        return json({
+          ok: true,
+          run_id: run.run_id,
+          status: "awaiting_review",
+          output_sha256: outputHash,
+          merge_allowed: false,
+          deployment_allowed: false,
+        }, 202);
+      }
+
+      if (path === "/runs/review" && request.method === "POST") {
+        const body = await request.json();
+        const runId = String(body.run_id || "");
+        const decision = String(body.decision || "");
+        const reviewedBy = String(body.reviewed_by || "").trim();
+        const approvalId = String(body.approval_id || "").trim();
+        if (!runId || !["accept", "reject"].includes(decision) || !reviewedBy || !approvalId) {
+          return json({ error: "review_fields_invalid" }, 400);
+        }
+        const status = decision === "accept" ? "completed" : "rejected";
+        const run = await env.DB.prepare(
+          "SELECT * FROM orchestrator_runs WHERE run_id = ? AND status = 'awaiting_review'"
+        ).bind(runId).first();
+        if (!run) return json({ error: "run_not_awaiting_review" }, 409);
+        const updated = await env.DB.prepare(
+          "UPDATE orchestrator_runs SET status = ?, updated_at = unixepoch() WHERE run_id = ? AND status = 'awaiting_review'"
+        ).bind(status, runId).run();
+        if ((updated.meta?.changes || 0) !== 1) return json({ error: "review_conflict" }, 409);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE agent_runs SET status = ? WHERE run_id = ?").bind(status, runId),
+          env.DB.prepare(
+            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload) VALUES (?, ?, ?, 'human_review_recorded', ?)"
+          ).bind(run.primary_workspace_id, runId, run.assigned_role_id, JSON.stringify({
+            project_id: run.project_id,
+            decision,
+            reviewed_by: reviewedBy,
+            approval_id: approvalId,
+          })),
+        ]);
+        return json({ ok: true, run_id: runId, status, reviewed_by: reviewedBy });
+      }
+
       if (path === "/swarm/dispatch" && request.method === "POST") {
         const { tasks = [], execute_now = true } = await request.json();
         if (!tasks.length) return json({ error: "Provide a non-empty 'tasks' array" }, 400);
@@ -380,15 +851,20 @@ export default {
 
       return json({ error: "Route not found: " + path }, 404);
     } catch (err) {
-      return json({ error: err.message, stack: err.stack }, 500);
+      return json({ error: String(err?.message || "internal_error") }, 500);
     }
   },
 
   async scheduled(event, env, ctx) {
     if (env.DB) {
-      await env.DB.prepare(
-        "UPDATE agent_runs SET status = 'queued', lease_expires_at = NULL WHERE status = 'running' AND lease_expires_at < datetime('now')"
-      ).run();
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE agent_runs SET status = 'queued', lease_expires_at = NULL WHERE status = 'running' AND lease_expires_at < datetime('now')"
+        ),
+        env.DB.prepare(
+          "UPDATE orchestrator_runs SET status = 'queued', lease_token_sha256 = NULL, lease_expires_at = NULL, updated_at = unixepoch() WHERE status = 'running' AND lease_expires_at < unixepoch()"
+        ),
+      ]);
     }
   },
 };
