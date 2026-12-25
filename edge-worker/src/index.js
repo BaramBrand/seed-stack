@@ -226,6 +226,73 @@ export default {
         return json({ ok: true, count: formatted.length, results: formatted });
       }
 
+      if (path === "/memory/index-roles" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const offset = Number(body.offset || 0);
+        const limit = Math.min(Number(body.limit || 25), 50);
+
+        const rowsRes = await env.DB.prepare(
+          "SELECT role_id, domain, display_name, system_prompt, default_model FROM agent_roles ORDER BY role_id LIMIT ? OFFSET ?"
+        ).bind(limit, offset).all();
+
+        const rows = rowsRes.results || [];
+        if (!rows.length) return json({ ok: true, indexed: 0, done: true });
+
+        const texts = rows.map((r) =>
+          `Role: ${r.display_name} (${r.role_id}) | Domain: ${r.domain} | Model: ${r.default_model} | Instructions: ${r.system_prompt}`
+        );
+
+        const batchUrl = buildGeminiUrl("gemini-embedding-001", "batchEmbedContents", env.GEMINI_KEY);
+        const embedRes = await fetch(batchUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requests: texts.map((t) => ({
+              model: "models/gemini-embedding-001",
+              content: { parts: [{ text: t }] },
+              outputDimensionality: 768,
+            })),
+          }),
+        });
+
+        const embedData = await embedRes.json();
+        if (!embedRes.ok || !embedData?.embeddings) {
+          throw new Error(embedData.error?.message || "Batch embedding failed");
+        }
+
+        const vectors = rows.map((r, i) => ({
+          id: "role:" + r.role_id,
+          vector: embedData.embeddings[i].values,
+          sparseVector: buildSparseVector(texts[i]),
+          metadata: {
+            type: "agent_role",
+            role_id: r.role_id,
+            domain: r.domain,
+            display_name: r.display_name,
+            default_model: r.default_model,
+            text: texts[i].slice(0, 500),
+          },
+        }));
+
+        const upstashRes = await fetch(env.UPSTASH_VECTOR_REST_URL + "/upsert", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + env.UPSTASH_VECTOR_REST_TOKEN,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(vectors),
+        });
+
+        const upstashData = await upstashRes.json();
+        return json({
+          ok: upstashRes.ok,
+          indexed: rows.length,
+          next_offset: offset + rows.length,
+          done: rows.length < limit,
+          upstash: upstashData,
+        }, upstashRes.ok ? 200 : 502);
+      }
+
       if (path === "/memory/upsert" && request.method === "POST") {
         const { id, text, metadata = {} } = await request.json();
         if (!id || !text) return json({ error: "Both 'id' and 'text' are required" }, 400);
