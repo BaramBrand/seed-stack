@@ -7,11 +7,11 @@ compatibility_date = "2025-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "blackboard_db"
-database_id = "077625de-1e20-4a45-bed6-9440736ee3e5"
+database_id = "077c254e-3e20-4a35-beda-944873aa93e5"
 
 [[kv_namespaces]]
 binding = "QUOTA_KV"
-id = "6322b8df8b354500ab9a4bd3969a09c0"
+id = "6322e8dfdb354500ab7a4bd3139a07c0"
 
 [triggers]
 crons = ["*/5 * * * *", "0 3 * * *"]

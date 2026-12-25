@@ -72,13 +72,8 @@ export default {
           env.DB.prepare("SELECT COUNT(*) AS count FROM agent_roles"),
           env.DB.prepare("SELECT run_id, workspace_id, role_id, status, created_at FROM agent_runs ORDER BY created_at DESC LIMIT 20"),
         ]);
-        return json({
-          ok: true,
-          workspaces: wsCount.results[0]?.count || 0,
-          agents: roleCount.results[0]?.count || 0,
-          roles: roleCount.results[0]?.count || 0,
-          recent_runs: recentRuns.results || [],
-        });
+        const counts = { workspaces: wsCount.results[0]?.count || 0, agents: roleCount.results[0]?.count || 0, roles: roleCount.results[0]?.count || 0 };
+        return json({ ok: true, counts, ...counts, recent_runs: recentRuns.results || [] });
       }
 
       if (path === "/seed-fleet" && request.method === "POST") {
@@ -242,7 +237,7 @@ export default {
             Authorization: "Bearer " + env.UPSTASH_VECTOR_REST_TOKEN,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ id: String(id), vector, metadata: { ...metadata, text } }),
+          body: JSON.stringify({ id: String(id), vector, sparseVector: buildSparseVector(text), metadata: { ...metadata, text } }),
         });
 
         const upstashData = await upstashRes.json();
@@ -299,8 +294,27 @@ export default {
   },
 };
 
+function buildSparseVector(text) {
+  const counts = new Map();
+  const tokens = String(text).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  for (const tok of tokens) {
+    let h = 2166136261;
+    for (let i = 0; i < tok.length; i++) {
+      h ^= tok.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const idx = (h >>> 0) % 30000;
+    counts.set(idx, (counts.get(idx) || 0) + 1);
+  }
+  const entries = Array.from(counts.entries()).sort((a, b) => a[0] - b[0]);
+  return {
+    indices: entries.map((e) => e[0]),
+    values: entries.map((e) => Number((1 + Math.log(e[1])).toFixed(4))),
+  };
+}
+
 async function embedText(text, geminiKey) {
-  const embedEndpoint = buildGeminiUrl("text-embedding-004", "embedContent", geminiKey);
+  const embedEndpoint = buildGeminiUrl("gemini-embedding-001", "embedContent", geminiKey);
   const res = await fetch(embedEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
