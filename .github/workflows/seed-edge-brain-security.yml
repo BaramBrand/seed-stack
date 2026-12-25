@@ -28,7 +28,7 @@ jobs:
         run: node --check edge-worker/src/index.js
 
       - name: Run authentication regression tests
-        run: node --test edge-worker/src/index.test.mjs
+        run: node --test edge-worker/src/*.test.mjs
 
       - name: Check Python modules
         run: |
