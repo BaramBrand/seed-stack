@@ -715,7 +715,63 @@ export default {
             approval_id: approvalId,
           }), run.project_id),
         ]);
-        return json({ ok: true, run_id: runId, status, reviewed_by: reviewedBy });
+        let memoryIndexed = false;
+        if (decision === "accept" &&
+            env.GEMINI_KEY &&
+            env.UPSTASH_VECTOR_REST_URL &&
+            env.UPSTASH_VECTOR_REST_TOKEN) {
+          try {
+            const output = JSON.parse(run.output_json || "{}");
+            const summary = sanitizeApprovedSummary(output.summary);
+            if (summary.length >= 8) {
+              const memoryText = "Approved project run result: " + summary;
+              const vector = await embedText(memoryText, env.GEMINI_KEY);
+              if (Array.isArray(vector) && vector.length === 768) {
+                const upsertRes = await fetch(env.UPSTASH_VECTOR_REST_URL.replace(/\/$/, "") + "/upsert", {
+                  method: "POST",
+                  headers: {
+                    Authorization: "Bearer " + env.UPSTASH_VECTOR_REST_TOKEN,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({
+                    id: "run:" + run.run_id,
+                    vector,
+                    sparseVector: buildSparseVector(memoryText),
+                    metadata: {
+                      type: "run_result",
+                      project_id: run.project_id,
+                      run_id: run.run_id,
+                      role_id: run.assigned_role_id,
+                      output_sha256: run.output_sha256,
+                      approved_by: reviewedBy,
+                      summary,
+                    },
+                  }),
+                });
+                memoryIndexed = upsertRes.ok;
+                await upsertRes.arrayBuffer();
+                if (memoryIndexed) {
+                  await env.DB.prepare(
+                    "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload, project_id) VALUES (?, ?, ?, 'approved_result_indexed', ?, ?)"
+                  ).bind(run.primary_workspace_id, run.run_id, run.assigned_role_id, JSON.stringify({
+                    memory_id: "run:" + run.run_id,
+                    output_sha256: run.output_sha256,
+                  }), run.project_id).run();
+                }
+              }
+            }
+          } catch {
+            // D1 remains the authoritative receipt if optional memory indexing fails.
+            memoryIndexed = false;
+          }
+        }
+        return json({
+          ok: true,
+          run_id: runId,
+          status,
+          reviewed_by: reviewedBy,
+          memory_indexed: memoryIndexed,
+        });
       }
 
       if (path === "/swarm/dispatch" && request.method === "POST") {
