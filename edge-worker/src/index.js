@@ -242,6 +242,15 @@ export default {
         if (!workspace || workspace.status !== "active") {
           return json({ error: "workspace_not_active" }, 409);
         }
+        const pairConflict = await env.DB.prepare(
+          "SELECT b.project_id FROM workspace_project_bindings b JOIN workspaces existing ON existing.workspace_id = b.workspace_id WHERE existing.pair_id = ? AND b.project_id <> ? LIMIT 1"
+        ).bind(workspace.pair_id, projectId).first();
+        if (pairConflict) {
+          return json({
+            error: "workspace_pair_already_scoped_to_another_project",
+            conflicting_project: pairConflict.project_id,
+          }, 409);
+        }
         const approvalId = String(body.approval_id || "").trim();
         const approvedBy = String(body.approved_by || "").trim();
         if (enabled && (!approvalId || !approvedBy)) {
