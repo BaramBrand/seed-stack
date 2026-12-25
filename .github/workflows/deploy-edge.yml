@@ -9,14 +9,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: cloudflare/wrangler-action@v3
+      - name: Apply D1 Schema
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: "0f0058929814b0f9a6579835206b8740"
           workingDirectory: "edge-worker"
           command: d1 execute blackboard_db --remote --file=schema.sql
-      - uses: cloudflare/wrangler-action@v3
+      - name: Deploy Worker
+        uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: "0f0058929814b0f9a6579835206b8740"
           workingDirectory: "edge-worker"
           secrets: |
             MASTER_TOKEN
