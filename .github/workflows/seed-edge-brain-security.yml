@@ -5,32 +5,36 @@ on:
     branches:
       - canary-twin
       - "security/**"
+      - "integration/seed-edge-brain-orchestrator-callbacks-2026-12-25"
   pull_request:
     paths:
       - "edge-worker/**"
+      - "swarm-hub/**"
       - ".github/workflows/seed-edge-brain-security.yml"
+
+permissions:
+  contents: read
 
 jobs:
   seed-edge-brain-auth:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Check Worker syntax
-        run: node --check edge-worker/src/index.js
-
-      - name: Run authentication regression tests
+      - name: Check JavaScript syntax
+        run: |
+          node --check edge-worker/src/index.js
+          node --check edge-worker/src/orchestrator.js
+      - name: Run Worker contract tests
         run: node --test edge-worker/src/*.test.mjs
-
-      - name: Check Python modules
+      - name: Check Python worker modules
         run: |
           python3 -m py_compile swarm-hub/worker_loop.py
+          python3 -m py_compile swarm-hub/run_once.py
+          python3 -m py_compile swarm-hub/runner.py
+          python3 -m py_compile swarm-hub/seed_runner_adapter.py
           python3 -m py_compile sleep-lab/sleep_trainer.py
