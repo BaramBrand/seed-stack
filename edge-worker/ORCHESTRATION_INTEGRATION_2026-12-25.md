@@ -183,3 +183,13 @@ The script is opt-in only, does not run in CI or cron, and sends batches through
 - Human acceptance of a run is the only path that indexes its bounded summary into project memory. Full output and artifacts remain in D1/R2; the vector receives only a redacted, bounded summary and provenance hash. Indexing failure does not undo the accepted D1 review receipt.
 - Added `POST /memory/project-search`, authenticated by a project-specific integration token and filtered to that integration's one project. No caller-supplied filter can widen this search.
 - The route contract tests cover project filter injection rejection and common credential-string redaction. The two migrations have a SQLite regression test for project-pair exclusivity, one-project-per-workspace and project-stamped ledgers.
+
+
+### Final reconciliation — 2026-12-25 08:11 UTC
+- Latest source head at this reconciliation: `e9736e6589f07ddca4583ea765d5856e1cebc736`.
+- The two dedicated GitHub Actions suites passed on the immediately preceding implementation/documentation head `73ad58d1b347b7be31708a381ce61015084f04ef` (both contracts and security workflows successful). New workflows for `e9736e6` must be polled before calling the current head green.
+- Latest PR #3 remains draft, open, unmerged and mergeable. No review or merge was performed.
+- A D1 audit verified 32 of 36 active workspace-role rows have both primary and partner roles whose domain matches the physical lane. The remaining four rows are two `global`-domain pairs; these roles have no matching project-independent lane and are excluded from execution recommendations.
+- Lease heartbeat now renews both `orchestrator_runs.lease_expires_at` and legacy `agent_runs.lease_expires_at` so the existing five-minute reaper does not falsely mark a still-active run stale.
+- Live Upstash index remains at 2 vectors. The indexer has not been run.
+- Migrations 0001 and 0002 remain source-only and unapplied; no worker registration, project binding, provider token, webhook, run receipt or execution has been created.
