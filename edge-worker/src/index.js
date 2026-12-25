@@ -578,11 +578,10 @@ export default {
         const integration = await authenticateIntegration(request, env.DB);
         if (!integration) return json({ error: "integration_unauthorized" }, 401);
         const heartbeat = validateHeartbeatPayload(await request.json());
-        if (!integration.project_scopes.includes(
-          await env.DB.prepare("SELECT project_id FROM orchestrator_runs WHERE run_id = ? AND integration_id = ?")
-            .bind(heartbeat.run_id, integration.integration_id)
-            .first().then((row) => row?.project_id || "")
-        )) {
+        const ownership = await env.DB.prepare(
+          "SELECT project_id FROM orchestrator_runs WHERE run_id = ? AND integration_id = ?"
+        ).bind(heartbeat.run_id, integration.integration_id).first();
+        if (!ownership || !integration.project_scopes.includes(ownership.project_id)) {
           return json({ error: "integration_project_scope_mismatch" }, 403);
         }
         const run = await env.DB.prepare(
@@ -636,6 +635,9 @@ export default {
         ).bind(completion.run_id, integration.integration_id).first();
         if (!run || run.status !== "running") {
           return json({ error: "active_run_lease_not_found" }, 409);
+        }
+        if (!integration.project_scopes.includes(run.project_id)) {
+          return json({ error: "integration_project_scope_mismatch" }, 403);
         }
         const now = Math.floor(Date.now() / 1000);
         if (!run.lease_expires_at || Number(run.lease_expires_at) < now) {
