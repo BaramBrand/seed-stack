@@ -130,3 +130,45 @@ python3 scripts/index_roles.py --batch-size 50
 ```
 
 The script is opt-in only, does not run in CI or cron, and sends batches through the existing `POST /memory/index-roles` endpoint. It prints only batch counts and offsets. Do not paste the token into chat, source files or notebook output. After indexing, verify Upstash `vectorCount` and fetch several known `role:<role_id>` entries before relying on semantic routing. The current feature branch does not execute this script and the live index remains at two vectors until an owner explicitly runs it.
+
+
+## Integration implementation update — 2026-12-25
+
+### Current source additions
+- `edge-worker/src/orchestrator.js`: bounded request validation, current-role reconciliation, project-scoped integration registration, provider target allowlists, lease/completion validation and SHA-256 helpers.
+- `edge-worker/migrations/0001_orchestrator.sql`: proposal-only schema for workspace-project bindings, per-project integrations, orchestrator runs and dispatch outbox. Not applied.
+- `edge-worker/src/index.js`: approval-gated `/swarm/auto-dispatch`, integration registration/approval, disabled-by-default project workspace bindings, `/runs/approve`, provider dispatch, project-scoped `/runs/claim`, lease `/runs/heartbeat`, `/runs/complete` and `/runs/review`.
+- Legacy `POST /swarm/dispatch` now returns HTTP 410. That legacy route had no explicit project scope or approval receipt and could execute directly. Use the new proposal → approval → dispatch sequence.
+- Semantic suggestions now reconcile to D1 roles that are actually assigned to active workspaces with matching domain/lane. The 36 active workspace assignments and all 36 metadata partner-role references were verified against `agent_roles`; unprovisioned/global roles are not presented as dispatchable.
+- Primary/verifier assignment now checks the selected specialist's workspace role ID and its paired metadata partner role ID, the same pair ID, matching domain lane, active workspace state, enabled project bindings and single-project integration scope.
+- Lease TTL is 300 seconds. The owner-side runner renews a lease periodically through `POST /runs/heartbeat`; expired leases clear the token and return to queued. A sent outbound delivery is marked retryable when its lease expires.
+- Provider response bodies are not stored in the dispatch outbox; only the HTTP status reference is retained.
+
+### External worker adapters
+- `swarm-hub/runner.py`: single-task claim/heartbeat/complete client using a project-specific token. Executor subprocess environment removes integration/admin/provider credentials. Default task execution timeout is bounded and configurable.
+- `swarm-hub/seed_runner_adapter.py`: intentionally fail-closed placeholder. It is not a real coding engine and raises until an owner-approved isolated adapter is implemented.
+- `swarm-hub/worker_loop.py`: opt-in polling worker plus authenticated `POST /execute` wake-up route. Wake-up accepts a run ID only; the task is fetched separately using the project's integration token. The Space remains standby unless both `SEED_RUNNER_ENABLED=true` and `SEED_RUNNER_ADAPTER_READY=true`.
+- `swarm-hub/notebook_poll.py`: bounded polling entrypoint for Kaggle/Colab, also disabled unless both enable flags are explicitly true.
+- `.github/workflows/swarm-runner.yml`: now event/manual only, no unconditional five-minute Actions cron. It uses `EDGE_BRAIN_URL` and `EDGE_INTEGRATION_TOKEN`, not `MASTER_TOKEN`; enable flags default false.
+- `integrations/gitlab/.gitlab-ci.yml`: copyable project trigger template using per-project masked CI variables.
+- `integrations/huggingface/`: Docker Space recipe and setup notes for the authenticated wake route; the owner must copy the canonical `swarm-hub` modules into the Space repository root.
+- `docs/FIREBASE_HUD_BRIDGE_2026-12-25.md`: Firebase is limited to a read-only HUD/static hosting bridge, not task authority or execution.
+- `edge-worker/scripts/index_roles.py`: explicit owner-run, local-shell batch indexer; not a cron or CI job. It uses batches up to 50 and never prints the admin token.
+
+### CI evidence
+- Dedicated `Seed Edge Brain Orchestrator Contracts` and `Seed Edge Brain Security Tests` workflows run JavaScript syntax checks, the complete Worker contract tests, Python bytecode compilation, runner credential-isolation tests and HF webhook-auth helper tests.
+- CI green at commit `d3be2054bb3a3f4fbcddd334508f98a9e0f27bee` for both workflows; later commits change Docker packaging and docs, and their CI checks must be recorded separately before calling the branch fully green.
+- Earlier failing tests caught a stale GitHub token fixture and were corrected; the initial failures remain part of the audit history, not the final test state.
+
+### Outstanding before any live deployment
+1. Latest CI for current branch head must complete successfully.
+2. Review the complete final diff and independent security review; the draft PR remains unmerged.
+3. Back up `blackboard_db`, apply the D1 migration manually only after owner approval, verify exact D1 ID and new schema.
+4. Index roles explicitly with the owner-run script, then verify the Upstash vector count and known role IDs. Current live vector count is still two at the last audit.
+5. Register one external integration with a unique project token; explicitly approve it. No token value is stored in Git or shared in chat.
+6. Bind exactly one primary/verifier pair for that project. No workspace bindings are created automatically by the migration.
+7. Implement and verify an isolated execution adapter (gVisor/microVM or equivalent reviewed boundary), pinned image, network allowlist, task-only workspace, no secret exposure, timeouts and artifact receipt.
+8. Configure the selected provider secret names and permissions with the owner. A GitLab project and owner-managed Hugging Face Space were not discovered/verified in the linked accounts during this cycle. Kaggle/Colab remain notebook-polling templates only.
+9. Execute one canary task in a controlled Developmental target, inspect all D1 run/event records, verify heartbeat/replay/expiry/recovery and project isolation, then obtain human acceptance.
+10. No production deployment, unpause, dispatch activation, merge, route activation or public release occurs from this branch.
+
