@@ -1,0 +1,32 @@
+name: Seed Edge Brain Orchestrator Contracts
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "edge-worker/**"
+      - ".github/workflows/seed-edge-brain-orchestrator-ci.yml"
+  push:
+    branches:
+      - "integration/seed-edge-brain-orchestrator-callbacks-2026-12-25"
+    paths:
+      - "edge-worker/**"
+      - ".github/workflows/seed-edge-brain-orchestrator-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Worker and helper syntax
+        run: |
+          node --check edge-worker/src/index.js
+          node --check edge-worker/src/orchestrator.js
+      - name: Run all Worker contract tests
+        run: node --test edge-worker/src/*.test.mjs
