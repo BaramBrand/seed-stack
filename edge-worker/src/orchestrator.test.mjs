@@ -7,6 +7,8 @@ import {
   resolveProviderDispatch,
   validateCompletionPayload,
   validateHeartbeatPayload,
+  buildProjectResultFilter,
+  sanitizeApprovedSummary,
 } from "./orchestrator.js";
 
 test("auto-dispatch accepts only a bounded prompt and an explicit project scope", () => {
@@ -168,4 +170,23 @@ test("heartbeat payload requires a valid run id, unexpired-lease token shape and
     lease_token: "l".repeat(40),
     lease_generation: 0,
   }), /lease_generation_invalid/);
+});
+
+test("project memory filter is restricted to the authenticated project", () => {
+  assert.equal(
+    buildProjectResultFilter("pcg"),
+    "type = 'run_result' AND project_id = 'pcg'",
+  );
+  assert.throws(() => buildProjectResultFilter("pcg' OR project_id = 'ssc-ai-workers"), /project_scope_invalid/);
+});
+
+test("approved run summaries are bounded and redact common bearer/API token forms", () => {
+  const summary = sanitizeApprovedSummary(
+    "Tests passed. Authorization: Bearer " + "x".repeat(40) +
+    " and github token ghp_" + "a".repeat(35),
+  );
+  assert.ok(summary.length <= 2000);
+  assert.ok(!summary.includes("x".repeat(40)));
+  assert.ok(!summary.includes("ghp_" + "a".repeat(35)));
+  assert.match(summary, /\[REDACTED\]/);
 });
