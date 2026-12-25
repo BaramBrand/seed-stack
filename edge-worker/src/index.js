@@ -864,9 +864,14 @@ export default {
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestrator_runs'"
       ).first();
       if (orchestrationTable) {
-        await env.DB.prepare(
-          "UPDATE orchestrator_runs SET status = 'queued', lease_token_sha256 = NULL, lease_expires_at = NULL, updated_at = unixepoch() WHERE status = 'running' AND lease_expires_at < unixepoch()"
-        ).run();
+        await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE dispatch_outbox SET status = 'failed', last_error = 'lease_expired_requeue', updated_at = unixepoch() WHERE status = 'sent' AND run_id IN (SELECT run_id FROM orchestrator_runs WHERE status = 'running' AND lease_expires_at < unixepoch())"
+          ),
+          env.DB.prepare(
+            "UPDATE orchestrator_runs SET status = 'queued', lease_token_sha256 = NULL, lease_expires_at = NULL, updated_at = unixepoch() WHERE status = 'running' AND lease_expires_at < unixepoch()"
+          ),
+        ]);
       }
     }
   },
