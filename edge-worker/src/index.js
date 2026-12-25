@@ -5,6 +5,8 @@ import {
   resolveProviderDispatch,
   validateCompletionPayload,
   validateHeartbeatPayload,
+  buildProjectResultFilter,
+  sanitizeApprovedSummary,
   sha256Hex,
   constantTimeEqual,
 } from "./orchestrator.js";
@@ -311,7 +313,7 @@ export default {
             sparseVector: buildSparseVector(input.prompt),
             topK: Math.min(10, input.topK * 2),
             includeMetadata: true,
-            filter: { type: "agent_role" },
+            filter: "type = 'agent_role'",
           }),
         });
         const searchData = await searchResponse.json();
