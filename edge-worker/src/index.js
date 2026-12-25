@@ -401,14 +401,13 @@ export default {
         ).run();
         if ((updated.meta?.changes || 0) !== 1) return json({ error: "run_approval_conflict" }, 409);
         await env.DB.prepare(
-          "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload) VALUES (?, ?, ?, 'run_approved', ?)"
+          "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload, project_id) VALUES (?, ?, ?, 'run_approved', ?, ?)"
         ).bind(primaryWorkspaceId, runId, selectedRoleId, JSON.stringify({
-          project_id: run.project_id,
           verifier_workspace_id: verifierWorkspaceId,
           integration_id: integrationId,
           approval_id: approvalId,
           approved_by: approvedBy,
-        })).run();
+        }), run.project_id).run();
         return json({ ok: true, run_id: runId, status: "queued", project_id: run.project_id, role_id: selectedRoleId });
       }
 
@@ -555,16 +554,15 @@ export default {
         if ((claimed.meta?.changes || 0) !== 1) return json({ error: "task_claim_conflict" }, 409);
         await env.DB.batch([
           env.DB.prepare(
-            "INSERT OR IGNORE INTO agent_runs (run_id, workspace_id, role_id, status, input_payload, lease_expires_at) VALUES (?, ?, ?, 'running', ?, datetime('now', '+5 minutes'))"
-          ).bind(candidate.run_id, candidate.primary_workspace_id, candidate.assigned_role_id, JSON.stringify(candidate.prompt)),
+            "INSERT OR IGNORE INTO agent_runs (run_id, workspace_id, role_id, status, input_payload, lease_expires_at, project_id) VALUES (?, ?, ?, 'running', ?, datetime('now', '+5 minutes'), ?)"
+          ).bind(candidate.run_id, candidate.primary_workspace_id, candidate.assigned_role_id, JSON.stringify(candidate.prompt), candidate.project_id),
           env.DB.prepare(
-            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload) VALUES (?, ?, ?, 'worker_claimed', ?)"
+            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload, project_id) VALUES (?, ?, ?, 'worker_claimed', ?, ?)"
           ).bind(candidate.primary_workspace_id, candidate.run_id, candidate.assigned_role_id, JSON.stringify({
-            project_id: candidate.project_id,
             integration_id: integration.integration_id,
             lease_generation: leaseGeneration,
             verifier_workspace_id: candidate.verifier_workspace_id,
-          })),
+          }), candidate.project_id),
           env.DB.prepare(
             "UPDATE integrations SET last_seen_at = unixepoch() WHERE integration_id = ?"
           ).bind(integration.integration_id),
@@ -664,16 +662,15 @@ export default {
         if ((updated.meta?.changes || 0) !== 1) return json({ error: "completion_conflict" }, 409);
         await env.DB.batch([
           env.DB.prepare(
-            "UPDATE agent_runs SET status = 'awaiting_review', output_payload = ?, completed_at = datetime('now') WHERE run_id = ?"
-          ).bind(outputJson, run.run_id),
+            "UPDATE agent_runs SET status = 'awaiting_review', output_payload = ?, completed_at = datetime('now'), project_id = ? WHERE run_id = ?"
+          ).bind(outputJson, run.project_id, run.run_id),
           env.DB.prepare(
-            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload) VALUES (?, ?, ?, 'worker_output_submitted', ?)"
+            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload, project_id) VALUES (?, ?, ?, 'worker_output_submitted', ?, ?)"
           ).bind(run.primary_workspace_id, run.run_id, run.assigned_role_id, JSON.stringify({
-            project_id: run.project_id,
             output_sha256: outputHash,
             artifact_url: completion.artifact_url,
             integration_id: integration.integration_id,
-          })),
+          }), run.project_id),
           env.DB.prepare(
             "UPDATE integrations SET last_seen_at = unixepoch() WHERE integration_id = ?"
           ).bind(integration.integration_id),
@@ -709,13 +706,12 @@ export default {
         await env.DB.batch([
           env.DB.prepare("UPDATE agent_runs SET status = ? WHERE run_id = ?").bind(status, runId),
           env.DB.prepare(
-            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload) VALUES (?, ?, ?, 'human_review_recorded', ?)"
+            "INSERT INTO blackboard_events (workspace_id, run_id, role_id, event_type, payload, project_id) VALUES (?, ?, ?, 'human_review_recorded', ?, ?)"
           ).bind(run.primary_workspace_id, runId, run.assigned_role_id, JSON.stringify({
-            project_id: run.project_id,
             decision,
             reviewed_by: reviewedBy,
             approval_id: approvalId,
-          })),
+          }), run.project_id),
         ]);
         return json({ ok: true, run_id: runId, status, reviewed_by: reviewedBy });
       }
