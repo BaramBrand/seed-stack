@@ -857,14 +857,17 @@ export default {
 
   async scheduled(event, env, ctx) {
     if (env.DB) {
-      await env.DB.batch([
-        env.DB.prepare(
-          "UPDATE agent_runs SET status = 'queued', lease_expires_at = NULL WHERE status = 'running' AND lease_expires_at < datetime('now')"
-        ),
-        env.DB.prepare(
+      await env.DB.prepare(
+        "UPDATE agent_runs SET status = 'queued', lease_expires_at = NULL WHERE status = 'running' AND lease_expires_at < datetime('now')"
+      ).run();
+      const orchestrationTable = await env.DB.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestrator_runs'"
+      ).first();
+      if (orchestrationTable) {
+        await env.DB.prepare(
           "UPDATE orchestrator_runs SET status = 'queued', lease_token_sha256 = NULL, lease_expires_at = NULL, updated_at = unixepoch() WHERE status = 'running' AND lease_expires_at < unixepoch()"
-        ),
-      ]);
+        ).run();
+      }
     }
   },
 };
