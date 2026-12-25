@@ -6,6 +6,7 @@ import {
   normalizeIntegrationRegistration,
   resolveProviderDispatch,
   validateCompletionPayload,
+  validateHeartbeatPayload,
 } from "./orchestrator.js";
 
 test("auto-dispatch accepts only a bounded prompt and an explicit project scope", () => {
@@ -145,4 +146,26 @@ test("completion callback requires an unexpired lease token and bounded output",
     output: { summary: "Tests passed" },
     artifact_url: "javascript:alert(1)",
   }), /artifact_url_invalid/);
+});
+
+test("heartbeat payload requires a valid run id, unexpired-lease token shape and generation", () => {
+  assert.deepEqual(validateHeartbeatPayload({
+    run_id: "run-12345678",
+    lease_token: "l".repeat(40),
+    lease_generation: 2,
+  }), {
+    run_id: "run-12345678",
+    lease_token: "l".repeat(40),
+    lease_generation: 2,
+  });
+  assert.throws(() => validateHeartbeatPayload({
+    run_id: "run-12345678",
+    lease_token: "short",
+    lease_generation: 2,
+  }), /lease_token_invalid/);
+  assert.throws(() => validateHeartbeatPayload({
+    run_id: "run-12345678",
+    lease_token: "l".repeat(40),
+    lease_generation: 0,
+  }), /lease_generation_invalid/);
 });
