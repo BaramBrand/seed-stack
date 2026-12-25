@@ -56,6 +56,31 @@ export default {
     }
 
     try {
+      if (path === "/bootstrap" && request.method === "POST") {
+        await env.DB.batch([
+          env.DB.prepare("CREATE TABLE IF NOT EXISTS agent_roles (role_id TEXT PRIMARY KEY, domain TEXT NOT NULL, agent_type TEXT NOT NULL, display_name TEXT NOT NULL, system_prompt TEXT NOT NULL, default_model TEXT DEFAULT 'gemini-2.5-flash', max_concurrency INTEGER DEFAULT 4, updated_at TEXT DEFAULT (datetime('now')))"),
+          env.DB.prepare("CREATE TABLE IF NOT EXISTS workspaces (workspace_id TEXT PRIMARY KEY, pair_id TEXT NOT NULL, lane_type TEXT NOT NULL, platform TEXT DEFAULT 'cloudflare', status TEXT DEFAULT 'idle', assigned_role_id TEXT, metadata TEXT DEFAULT '{}', updated_at TEXT DEFAULT (datetime('now')))"),
+          env.DB.prepare("CREATE TABLE IF NOT EXISTS agent_runs (run_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, role_id TEXT NOT NULL, parent_run_id TEXT, status TEXT DEFAULT 'queued', input_payload TEXT, output_payload TEXT, lease_expires_at TEXT, created_at TEXT DEFAULT (datetime('now')), completed_at TEXT)"),
+          env.DB.prepare("CREATE TABLE IF NOT EXISTS blackboard_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, run_id TEXT, role_id TEXT, event_type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')))")
+        ]);
+        return json({ ok: true, bootstrapped: true });
+      }
+
+      if (path === "/fleet/status" && request.method === "GET") {
+        const [wsCount, roleCount, recentRuns] = await env.DB.batch([
+          env.DB.prepare("SELECT COUNT(*) AS count FROM workspaces"),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM agent_roles"),
+          env.DB.prepare("SELECT run_id, workspace_id, role_id, status, created_at FROM agent_runs ORDER BY created_at DESC LIMIT 20"),
+        ]);
+        return json({
+          ok: true,
+          workspaces: wsCount.results[0]?.count || 0,
+          agents: roleCount.results[0]?.count || 0,
+          roles: roleCount.results[0]?.count || 0,
+          recent_runs: recentRuns.results || [],
+        });
+      }
+
       if (path === "/seed-fleet" && request.method === "POST") {
         const stmts = [];
         for (let i = 1; i <= 18; i++) {
