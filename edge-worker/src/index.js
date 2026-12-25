@@ -624,9 +624,14 @@ export default {
         if ((renewed.meta?.changes || 0) !== 1) {
           return json({ error: "lease_heartbeat_conflict" }, 409);
         }
-        await env.DB.prepare(
-          "UPDATE integrations SET last_seen_at = unixepoch() WHERE integration_id = ?"
-        ).bind(integration.integration_id).run();
+        await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE agent_runs SET lease_expires_at = datetime(?, 'unixepoch') WHERE run_id = ? AND project_id = ? AND status = 'running'"
+          ).bind(newExpiry, heartbeat.run_id, ownership.project_id),
+          env.DB.prepare(
+            "UPDATE integrations SET last_seen_at = unixepoch() WHERE integration_id = ?"
+          ).bind(integration.integration_id),
+        ]);
         return json({
           ok: true,
           run_id: heartbeat.run_id,
