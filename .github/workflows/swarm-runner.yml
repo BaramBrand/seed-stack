@@ -1,24 +1,26 @@
-name: Swarm Hub Blackboard Worker
+name: Seed Edge Scoped Runner
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
-    inputs:
-      seed_mode:
-        description: "Seed initial tasks before draining"
-        required: false
-        default: "false"
   repository_dispatch:
-    types: [blackboard_trigger]
+    types: [seed_edge_task]
+
+permissions:
+  contents: read
 
 jobs:
-  process-blackboard:
+  scoped-runner:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - name: Seed & Drain Blackboard Tasks
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run one approved scoped task
         env:
-          EDGE_URL: ${{ secrets.EDGE_WORKER_URL }}
-          MASTER_TOKEN: ${{ secrets.MASTER_TOKEN }}
-          SEED_MODE: ${{ github.event.inputs.seed_mode }}
+          EDGE_BRAIN_URL: ${{ secrets.EDGE_BRAIN_URL }}
+          EDGE_INTEGRATION_TOKEN: ${{ secrets.EDGE_INTEGRATION_TOKEN }}
+          SEED_RUN_ID: ${{ github.event.client_payload.run_id }}
+          SEED_RUNNER_ENABLED: ${{ vars.SEED_RUNNER_ENABLED }}
+          SEED_RUNNER_ADAPTER_READY: ${{ vars.SEED_RUNNER_ADAPTER_READY }}
         run: python3 swarm-hub/run_once.py
