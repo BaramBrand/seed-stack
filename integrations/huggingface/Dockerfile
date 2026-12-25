@@ -1,10 +1,8 @@
 FROM python:3.11-slim
 WORKDIR /app
 RUN pip install --no-cache-dir fastapi uvicorn
-COPY swarm-hub/worker_loop.py ./worker_loop.py
-COPY swarm-hub/runner.py ./runner.py
-COPY swarm-hub/seed_runner_adapter.py ./seed_runner_adapter.py
-COPY swarm-hub/webhook_security.py ./webhook_security.py
+# Copy the canonical swarm-hub Python modules beside this Dockerfile in the Space repo.
+COPY worker_loop.py runner.py seed_runner_adapter.py webhook_security.py ./
 ENV SEED_RUNNER_ENABLED=false
 ENV SEED_RUNNER_ADAPTER_READY=false
 EXPOSE 7860
