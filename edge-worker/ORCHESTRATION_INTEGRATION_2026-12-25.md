@@ -116,3 +116,17 @@ No public deployment, migration, queue activation, worker enrollment, workspace 
 ## Cost and safety boundary
 
 No paid provider fallback, paid crawler, external GPU, subscription, credit purchase or billing change is included. The feature adds no per-task zero-dollar runtime gate. Provider quotas remain the owner's existing account settings. No production activation is implied by source changes or green CI.
+
+## Explicit indexing operation
+
+The current Upstash Vector index has only two vectors while D1 has 290 specialist roles. After the Worker update and only after confirming the owner's existing embedding quota is available without charge, the owner can index the catalogue from a trusted local shell:
+
+```bash
+cd edge-worker
+python3 scripts/index_roles.py --dry-run
+EDGE_BRAIN_URL="https://seed-edge-brain.baramhomeless2nd.workers.dev" \
+MASTER_TOKEN="$MASTER_TOKEN" \
+python3 scripts/index_roles.py --batch-size 50
+```
+
+The script is opt-in only, does not run in CI or cron, and sends batches through the existing `POST /memory/index-roles` endpoint. It prints only batch counts and offsets. Do not paste the token into chat, source files or notebook output. After indexing, verify Upstash `vectorCount` and fetch several known `role:<role_id>` entries before relying on semantic routing. The current feature branch does not execute this script and the live index remains at two vectors until an owner explicitly runs it.
