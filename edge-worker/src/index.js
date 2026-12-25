@@ -805,14 +805,16 @@ export default {
         const limit = Math.min(Number(body.limit || 25), 50);
 
         const rowsRes = await env.DB.prepare(
-          "SELECT role_id, domain, display_name, system_prompt, default_model FROM agent_roles ORDER BY role_id LIMIT ? OFFSET ?"
+          "SELECT role_id, domain, agent_type, display_name, default_model, max_concurrency FROM agent_roles ORDER BY role_id LIMIT ? OFFSET ?"
         ).bind(limit, offset).all();
 
         const rows = rowsRes.results || [];
         if (!rows.length) return json({ ok: true, indexed: 0, done: true });
 
+        // Index the role catalogue's public capability metadata only. Do not
+        // export full system prompts, which may include project-specific policy.
         const texts = rows.map((r) =>
-          `Role: ${r.display_name} (${r.role_id}) | Domain: ${r.domain} | Model: ${r.default_model} | Instructions: ${r.system_prompt}`
+          `Specialist capability: ${r.display_name} (${r.role_id}) | Domain: ${r.domain} | Type/capabilities: ${String(r.agent_type || "").slice(0, 300)} | Preferred model: ${r.default_model} | Max concurrency: ${r.max_concurrency}`
         );
 
         const batchUrl = buildGeminiUrl("gemini-embedding-001", "batchEmbedContents", env.GEMINI_KEY);
