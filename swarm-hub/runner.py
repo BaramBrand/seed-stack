@@ -1,13 +1,14 @@
 """Single-task client for the Seed Edge Brain scoped runner protocol.
 
-The coordinator token is held only by this parent process. The execution
-adapter runs as a subprocess with integration/admin credentials removed.
+The coordinator and lease tokens remain in this parent process. The executor
+subprocess gets task input/output paths only and never receives credentials.
 """
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -30,10 +31,61 @@ def post_json(url, token, payload, timeout=20):
             text = response.read(1_000_000).decode("utf-8")
             return response.status, json.loads(text) if text else {}
     except HTTPError as exc:
-        detail = exc.read(1000).decode("utf-8", errors="replace")
-        raise RuntimeError(f"edge_http_{exc.code}: {detail}") from exc
-    except URLError as exc:
-        raise RuntimeError("edge_connection_failed") from exc
+        # Response bodies can echo request details; never put them in logs.
+        raise RuntimeError("edge_http_" + str(exc.code)) from None
+    except URLError:
+        raise RuntimeError("edge_connection_failed") from None
+
+
+def execute_with_heartbeats(command, child_env, edge, token, task, lease, timeout_seconds):
+    timeout_seconds = max(30, min(3600, int(timeout_seconds)))
+    deadline = time.monotonic() + timeout_seconds
+    heartbeat_payload = {
+        "run_id": task["run_id"],
+        "lease_token": lease["token"],
+        "lease_generation": int(lease["generation"]),
+    }
+
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        process = subprocess.Popen(
+            command,
+            cwd=str(Path.cwd()),
+            env=child_env,
+            stdout=stdout_file,
+            stderr=stderr_file,
+            text=False,
+        )
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("execution_adapter_timeout")
+                try:
+                    return_code = process.wait(timeout=min(45, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    status, renewed = post_json(
+                        edge + "/runs/heartbeat",
+                        token,
+                        heartbeat_payload,
+                        timeout=15,
+                    )
+                    if status != 200 or not renewed.get("ok"):
+                        raise RuntimeError("lease_heartbeat_failed")
+                    if renewed.get("lease_generation") != heartbeat_payload["lease_generation"]:
+                        raise RuntimeError("lease_generation_changed")
+            if return_code != 0:
+                raise RuntimeError("execution_adapter_failed")
+        except Exception:
+            try:
+                process.terminate()
+                process.wait(timeout=5)
+            except Exception:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+            raise
 
 
 def run_once():
@@ -59,7 +111,7 @@ def run_once():
     if not task:
         print("No eligible task.")
         return False
-    if not task.get("run_id") or not lease.get("token"):
+    if not task.get("run_id") or not lease.get("token") or not lease.get("generation"):
         raise RuntimeError("claim_receipt_invalid")
 
     adapter_file = Path(os.environ.get("SEED_RUNNER_ADAPTER_FILE", "swarm-hub/seed_runner_adapter.py"))
@@ -89,30 +141,27 @@ def run_once():
             str(task_file),
             str(result_file),
         ]
-        completed = subprocess.run(
+        execute_with_heartbeats(
             command,
-            cwd=str(Path.cwd()),
-            env=child_env,
-            timeout=int(os.environ.get("SEED_RUNNER_TIMEOUT_SECONDS", "240")),
-            check=False,
-            capture_output=True,
-            text=True,
+            child_env,
+            edge,
+            token,
+            task,
+            lease,
+            os.environ.get("SEED_RUNNER_TIMEOUT_SECONDS", "240"),
         )
-        if completed.returncode != 0:
-            # Do not include stdout/stderr in logs: they may contain task data.
-            raise RuntimeError("execution_adapter_failed")
         if not result_file.is_file():
             raise RuntimeError("execution_adapter_result_missing")
         output = json.loads(result_file.read_text(encoding="utf-8"))
         if not isinstance(output, dict):
             raise RuntimeError("execution_adapter_result_invalid")
 
+        artifact_url = output.pop("artifact_url", None)
         callback = {
             "run_id": task["run_id"],
             "lease_token": lease["token"],
             "output": output,
         }
-        artifact_url = output.pop("artifact_url", None)
         if artifact_url:
             callback["artifact_url"] = artifact_url
         status, receipt = post_json(edge + "/runs/complete", token, callback)
