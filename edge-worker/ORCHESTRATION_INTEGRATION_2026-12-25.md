@@ -193,3 +193,19 @@ The script is opt-in only, does not run in CI or cron, and sends batches through
 - Lease heartbeat now renews both `orchestrator_runs.lease_expires_at` and legacy `agent_runs.lease_expires_at` so the existing five-minute reaper does not falsely mark a still-active run stale.
 - Live Upstash index remains at 2 vectors. The indexer has not been run.
 - Migrations 0001 and 0002 remain source-only and unapplied; no worker registration, project binding, provider token, webhook, run receipt or execution has been created.
+
+
+### Free-tier provisioning check — Hugging Face, 2026-12-25
+- `hf_whoami` confirms the connected owner account is signed in as `sSCpcg`, non-Pro, with no organization memberships.
+- Owner Space listing returned zero existing Spaces.
+- The live Spaces hardware catalogue lists `cpu-basic` as 2 vCPU / 16 GB RAM with unit cost USD 0.00/minute; the Jobs catalogue lists CPU Basic as paid, so Jobs are not an acceptable fallback.
+- Attempted to create a **private** Docker Space with explicit `cpu-basic`; API rejected with HTTP 402 and stated payment method/billing/PRO was required, advising omit flavor.
+- Retried private Docker Space creation with no flavor; API again returned HTTP 402. No repository/Space was created and no payment or plan change occurred.
+- Therefore Hugging Face compute is blocked in this account under the actual provisioning API, regardless of the advertised Space hardware table. Keep the HF adapter as source-only. Do not retry with paid hardware or a payment method.
+- The connected OpenHands task list is empty; CodeAgent Mobile has no online sessions; JackHamr Forge is stopped. No external coding executor was available for dispatch during this cycle.
+
+### Final source/CI checkpoint — 2026-12-25
+- Current branch head: `d66b4e8e798cc984f20b10f56f5453a621a43aff`.
+- PR #3 remains draft, open, mergeable and unmerged.
+- Dedicated Orchestrator Contracts and Security Tests workflows passed on the latest branch head. Test output: 14/14 Node tests passed; 10/10 Python tests passed, including project-pair migration exclusivity, credential isolation, webhook auth and worker default-disabled behavior.
+- The tested Node/Python harness does not prove a deployed Worker ran a task. The live Worker has not been updated, D1 migrations 0001/0002 remain unapplied, Upstash role index still has two vectors, and no integration token/workspace binding/provider dispatch was configured.
