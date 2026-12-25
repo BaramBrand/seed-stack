@@ -87,7 +87,7 @@ test("integration registration requires a hash, explicit project scope and suppo
 test("GitHub dispatch target is fixed to the GitHub API and requires configured owner repo", () => {
   assert.deepEqual(resolveProviderDispatch("github", {
     GH_REPO: "BaramBrand/seed-stack",
-    GH_TOKEN: "opaque-token",
+    GH_TOKEN: "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   }), {
     mode: "webhook",
     url: "https://api.github.com/repos/BaramBrand/seed-stack/dispatches",
@@ -96,20 +96,29 @@ test("GitHub dispatch target is fixed to the GitHub API and requires configured 
   });
   assert.throws(() => resolveProviderDispatch("github", {
     GH_REPO: "evil.example/steal",
-    GH_TOKEN: "opaque-token",
+    GH_TOKEN: "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   }), /github_repository_invalid/);
 });
 
 test("GitLab and Hugging Face targets reject arbitrary hosts; Kaggle and Colab poll", () => {
   assert.throws(() => resolveProviderDispatch("gitlab", {
     GITLAB_TRIGGER_URL: "https://attacker.example/trigger",
-    GITLAB_TRIGGER_TOKEN: "opaque-token",
+    GITLAB_TRIGGER_TOKEN: "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   }), /gitlab_trigger_url_invalid/);
   assert.throws(() => resolveProviderDispatch("huggingface", {
     HF_SPACE_EXECUTE_URL: "https://attacker.example/execute",
-    HF_SPACE_API_TOKEN: "opaque-token",
+    HF_SPACE_API_TOKEN: "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   }), /huggingface_execute_url_invalid/);
   assert.deepEqual(resolveProviderDispatch("kaggle", {}), { mode: "poll" });
+  assert.deepEqual(resolveProviderDispatch("huggingface", {
+    HF_SPACE_EXECUTE_URL: "https://seed-brain.hf.space/execute",
+    HF_SPACE_WEBHOOK_TOKEN: "hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  }), {
+    mode: "webhook",
+    url: "https://seed-brain.hf.space/execute",
+    method: "POST",
+    authHeader: "Bearer hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  });
   assert.deepEqual(resolveProviderDispatch("colab", {}), { mode: "poll" });
 });
 
