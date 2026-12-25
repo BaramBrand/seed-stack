@@ -1,3 +1,13 @@
+import {
+  normalizeAutoDispatchInput,
+  rankRoleMatches,
+  normalizeIntegrationRegistration,
+  resolveProviderDispatch,
+  validateCompletionPayload,
+  sha256Hex,
+  constantTimeEqual,
+} from "./orchestrator.js";
+
 const GEMINI_HOST = ["generativelanguage", "googleapis", "com"].join(".");
 
 function buildGeminiUrl(model, action, apiKey) {
@@ -30,16 +40,17 @@ export default {
 
     const configuredSecret = typeof env.MASTER_TOKEN === "string" ? env.MASTER_TOKEN.trim() : "";
     const authHeader = request.headers.get("Authorization") || "";
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    const match = authHeader.match(/^Bearer\\s+(.+)$/i);
     const token = match ? match[1].trim() : "";
+    const isIntegrationRoute = path === "/runs/claim" || path === "/runs/complete";
+    const adminAuthenticated =
+      configuredSecret.length >= 32 &&
+      !!token &&
+      token !== "undefined" &&
+      token !== "null" &&
+      constantTimeEqual(token, configuredSecret);
 
-    if (
-      configuredSecret.length < 32 ||
-      !token ||
-      token === "undefined" ||
-      token === "null" ||
-      token !== configuredSecret
-    ) {
+    if (!adminAuthenticated && !isIntegrationRoute) {
       return new Response("Unauthorized", { status: 401, headers: corsHeaders });
     }
 
