@@ -172,3 +172,14 @@ The script is opt-in only, does not run in CI or cron, and sends batches through
 9. Execute one canary task in a controlled Developmental target, inspect all D1 run/event records, verify heartbeat/replay/expiry/recovery and project isolation, then obtain human acceptance.
 10. No production deployment, unpause, dispatch activation, merge, route activation or public release occurs from this branch.
 
+
+
+### Project blackboard and memory isolation hardening
+- Added migration `0002_project_scope_hardening.sql`: `agent_runs.project_id` and `blackboard_events.project_id` are first-class indexed columns; a workspace can be bound to only one project; both lanes of a physical pair cannot be split across projects.
+- Workspace binding route rejects a pair already assigned to a different project; SQL unique indexes/triggers enforce the same rule below the API.
+- Run/claim/completion/review events now stamp the explicit project ID in the first-class event column.
+- Role indexing now exports capability metadata only (`role_id`, domain, role type/capabilities, preferred model, concurrency), not the full system prompt.
+- Upstash metadata filters use the SQL-like filter string required by the Vector REST API. Role routing uses `type = 'agent_role'`; project memory uses `type = 'run_result' AND project_id = '<the integration's single project>'`.
+- Human acceptance of a run is the only path that indexes its bounded summary into project memory. Full output and artifacts remain in D1/R2; the vector receives only a redacted, bounded summary and provenance hash. Indexing failure does not undo the accepted D1 review receipt.
+- Added `POST /memory/project-search`, authenticated by a project-specific integration token and filtered to that integration's one project. No caller-supplied filter can widen this search.
+- The route contract tests cover project filter injection rejection and common credential-string redaction. The two migrations have a SQLite regression test for project-pair exclusivity, one-project-per-workspace and project-stamped ledgers.
