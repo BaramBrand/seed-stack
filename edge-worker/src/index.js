@@ -66,7 +66,8 @@ export default {
     const authHeader = request.headers.get("Authorization") || "";
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     const token = match ? match[1].trim() : "";
-    const isIntegrationRoute = path === "/runs/claim" || path === "/runs/complete";
+    const isIntegrationRoute = request.method === "POST" &&
+      (path === "/runs/claim" || path === "/runs/heartbeat" || path === "/runs/complete");
     const adminAuthenticated =
       configuredSecret.length >= 32 &&
       !!token &&
