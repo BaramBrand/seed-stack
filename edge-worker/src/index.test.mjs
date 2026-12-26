@@ -40,7 +40,7 @@ const INTEGRATION_TOKEN = "i".repeat(48);
 const LEASE_TOKEN = "l".repeat(48);
 const RUN_ID = "run-12345678";
 
-async function makeHeartbeatEnv({ projectId = "pcg" } = {}) {
+async function makeHeartbeatEnv({ projectId = "pcg", leaseExpiresAt, leaseGeneration = 3 } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const integrationHash = await sha256Hex(INTEGRATION_TOKEN);
   const leaseHash = await sha256Hex(LEASE_TOKEN);
@@ -57,8 +57,8 @@ async function makeHeartbeatEnv({ projectId = "pcg" } = {}) {
   const run = {
     status: "running",
     lease_token_sha256: leaseHash,
-    lease_generation: 3,
-    lease_expires_at: now + 300,
+    lease_generation: leaseGeneration,
+    lease_expires_at: leaseExpiresAt ?? now + 300,
   };
 
   const db = {
@@ -98,7 +98,7 @@ async function makeHeartbeatEnv({ projectId = "pcg" } = {}) {
   return { DB: db, MASTER_TOKEN, calls };
 }
 
-function heartbeatRequest(method = "POST", token = INTEGRATION_TOKEN) {
+function heartbeatRequest(method = "POST", token = INTEGRATION_TOKEN, leaseToken = LEASE_TOKEN, leaseGeneration = 3) {
   return new Request("https://seed-edge-brain.test/runs/heartbeat", {
     method,
     headers: {
@@ -107,8 +107,8 @@ function heartbeatRequest(method = "POST", token = INTEGRATION_TOKEN) {
     },
     body: method === "POST" ? JSON.stringify({
       run_id: RUN_ID,
-      lease_token: LEASE_TOKEN,
-      lease_generation: 3,
+      lease_token: leaseToken,
+      lease_generation: leaseGeneration,
     }) : undefined,
   });
 }
@@ -165,4 +165,48 @@ test("integration credentials are accepted only for POST lifecycle routes", asyn
 
   assert.equal(response.status, 401);
   assert.equal(env.calls.first.length, 0);
+});
+
+
+test("unknown integration token cannot reach the heartbeat database path", async () => {
+  const env = await makeHeartbeatEnv();
+  const response = await worker.fetch(heartbeatRequest("POST", "z".repeat(48)), env, context());
+
+  assert.equal(response.status, 401);
+  assert.equal(env.calls.first.length, 1);
+  assert.equal(env.calls.run.length, 0);
+  assert.equal(env.calls.batch, 0);
+});
+
+test("heartbeat rejects a mismatched lease token without renewing the lease", async () => {
+  const env = await makeHeartbeatEnv();
+  const response = await worker.fetch(heartbeatRequest("POST", INTEGRATION_TOKEN, "x".repeat(48)), env, context());
+  const body = await response.json();
+
+  assert.equal(response.status, 401);
+  assert.equal(body.error, "run_lease_token_invalid");
+  assert.equal(env.calls.run.length, 0);
+  assert.equal(env.calls.batch, 0);
+});
+
+test("heartbeat rejects an expired lease without renewing it", async () => {
+  const env = await makeHeartbeatEnv({ leaseExpiresAt: Math.floor(Date.now() / 1000) - 1 });
+  const response = await worker.fetch(heartbeatRequest(), env, context());
+  const body = await response.json();
+
+  assert.equal(response.status, 409);
+  assert.equal(body.error, "run_lease_expired");
+  assert.equal(env.calls.run.length, 0);
+  assert.equal(env.calls.batch, 0);
+});
+
+test("heartbeat rejects a stale lease generation without renewing it", async () => {
+  const env = await makeHeartbeatEnv({ leaseGeneration: 2 });
+  const response = await worker.fetch(heartbeatRequest(), env, context());
+  const body = await response.json();
+
+  assert.equal(response.status, 409);
+  assert.equal(body.error, "lease_generation_invalid");
+  assert.equal(env.calls.run.length, 0);
+  assert.equal(env.calls.batch, 0);
 });
