@@ -69,8 +69,7 @@ async function makeHeartbeatEnv({ projectId = "pcg", leaseExpiresAt, leaseGenera
             async first() {
               calls.first.push({ sql, values });
               if (sql.includes("FROM integrations WHERE token_sha256 = ?")) {
-                assert.equal(values[0], integrationHash);
-                return integration;
+                return values[0] === integrationHash ? integration : null;
               }
               if (sql.includes("SELECT project_id FROM orchestrator_runs")) {
                 return { project_id: projectId };
